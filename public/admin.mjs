@@ -588,6 +588,28 @@ function renderGroups(force = false) {
     h3.className = 'group-title';
     h3.textContent = g.clientName;
 
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'icon-eye-btn';
+    renameBtn.title = 'Rename client';
+    renameBtn.setAttribute('aria-label', `Rename ${g.clientName}`);
+    renameBtn.append(createIcon('edit'));
+    renameBtn.addEventListener('click', async () => {
+      const next = window.prompt('Rename client group:', g.clientName);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed || trimmed === g.clientName) return;
+      try {
+        await api(`/api/admin/groups/${encodeURIComponent(g.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ clientName: trimmed }),
+        });
+        showToast(`Renamed to ${trimmed}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
     const statusBadge = document.createElement('span');
     statusBadge.className =
       g.status === 'RUNNING' ? 'badge badge-running' : g.status === 'PAUSED' ? 'badge badge-paused' : 'badge badge-completed';
@@ -609,7 +631,7 @@ function renderGroups(force = false) {
       )
     );
 
-    nameRow.append(h3, statusBadge, viewerBadge);
+    nameRow.append(h3, renameBtn, statusBadge, viewerBadge);
     left.append(nameRow);
 
     const codeRow = document.createElement('div');
