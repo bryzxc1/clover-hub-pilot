@@ -45,6 +45,8 @@ const connectionState = document.getElementById('connection-state');
 
 const fpsSelect = document.getElementById('fps-select');
 const modalFpsSelect = document.getElementById('modal-fps-select');
+const qualitySelect = document.getElementById('quality-select');
+const modalQualitySelect = document.getElementById('modal-quality-select');
 const measuredFpsPill = document.getElementById('measured-fps-pill');
 
 const focusView = document.getElementById('focus-account-view');
@@ -89,12 +91,14 @@ const state = {
   activeTab: 'overview',
   modalInstanceId: null,
   fps: Number(localStorage.getItem('clover_pilot_fps') || '15'),
+  quality: localStorage.getItem('clover_pilot_quality') || 'sharp',
   cardWidths: loadCardWidths(),
   customOrder: [],
   draggedId: null,
   liveKeepaliveTimer: null,
   cardRefs: new Map(),
   frameFetchState: new Map(),
+  clientRenderTimes: [],
   measuredFpsByInst: new Map(),
 };
 
@@ -102,6 +106,11 @@ const fpsStr = VALID_FPS.includes(String(state.fps)) ? String(state.fps) : '15';
 state.fps = Number(fpsStr);
 fpsSelect.value = fpsStr;
 modalFpsSelect.value = fpsStr;
+
+const VALID_QUALITY = ['auto', 'sharp', 'ultra'];
+if (!VALID_QUALITY.includes(state.quality)) state.quality = 'sharp';
+qualitySelect.value = state.quality;
+modalQualitySelect.value = state.quality;
 
 // ---------------- INSTANT PUBLIC STATS & 6x6 MARKETING SHOWCASE ----------------
 function renderPublicShowcase(data) {
@@ -440,30 +449,46 @@ function startImgStream(imgEl, placeholderEl, instanceId, slotKey) {
   if (placeholderEl) placeholderEl.classList.add('hidden');
 }
 
+function recordClientFpsTick() {
+  const now = performance.now();
+  state.clientRenderTimes.push(now);
+  while (state.clientRenderTimes.length > 0 && now - state.clientRenderTimes[0] > 2000) {
+    state.clientRenderTimes.shift();
+  }
+  const smoothed = Math.round(state.clientRenderTimes.length / 2);
+  if (smoothed > 0) measuredFpsPill.textContent = `${smoothed} fps`;
+}
+
+// 2-slot pipelined frame fetcher for steadier FPS over Cloudflare Tunnel / internet without queue pileup
 function preloadAndSwap(slotKey, imgEl, placeholderEl, url) {
   let slot = state.frameFetchState.get(slotKey);
   if (!slot) {
-    slot = { loading: false, pendingUrl: null };
+    slot = { inFlight: 0, maxInFlight: 2, pendingUrl: null, lastShownSeq: 0, seqCounter: 0 };
     state.frameFetchState.set(slotKey, slot);
   }
-  if (slot.loading) {
+  if (slot.inFlight >= slot.maxInFlight) {
     slot.pendingUrl = url;
     return;
   }
-  slot.loading = true;
+  slot.inFlight += 1;
+  const seq = ++slot.seqCounter;
   const loader = new Image();
   const finish = () => {
-    slot.loading = false;
-    if (slot.pendingUrl) {
+    slot.inFlight = Math.max(0, slot.inFlight - 1);
+    if (slot.pendingUrl && slot.inFlight < slot.maxInFlight) {
       const next = slot.pendingUrl;
       slot.pendingUrl = null;
       preloadAndSwap(slotKey, imgEl, placeholderEl, next);
     }
   };
   loader.onload = () => {
-    imgEl.src = url;
-    imgEl.classList.remove('hidden');
-    if (placeholderEl) placeholderEl.classList.add('hidden');
+    if (seq >= slot.lastShownSeq) {
+      slot.lastShownSeq = seq;
+      imgEl.src = url;
+      imgEl.classList.remove('hidden');
+      if (placeholderEl) placeholderEl.classList.add('hidden');
+      recordClientFpsTick();
+    }
     finish();
   };
   loader.onerror = finish;
@@ -492,6 +517,7 @@ async function syncViewerMode() {
         mode,
         instanceId: targetId,
         fps,
+        quality: state.quality,
       }),
     });
   } catch {
@@ -536,6 +562,21 @@ modalFpsSelect.addEventListener('change', () => {
   state.fps = Math.max(1, Number(modalFpsSelect.value) || 30);
   fpsSelect.value = String(state.fps);
   localStorage.setItem('clover_pilot_fps', String(state.fps));
+  syncViewerMode();
+});
+
+qualitySelect.addEventListener('change', () => {
+  state.quality = qualitySelect.value;
+  modalQualitySelect.value = state.quality;
+  localStorage.setItem('clover_pilot_quality', state.quality);
+  syncViewerMode();
+  showToast(`Stream quality set to ${state.quality.toUpperCase()}`);
+});
+
+modalQualitySelect.addEventListener('change', () => {
+  state.quality = modalQualitySelect.value;
+  qualitySelect.value = state.quality;
+  localStorage.setItem('clover_pilot_quality', state.quality);
   syncViewerMode();
 });
 
@@ -841,9 +882,12 @@ function renderDashboard(group) {
       const stageBadge = document.createElement('span');
       stageBadge.className = 'frame-stage-badge badge';
 
+      const stageEndBadge = document.createElement('span');
+      stageEndBadge.className = 'frame-stage-end badge hidden';
+
       const placeholder = document.createElement('div');
       placeholder.className = 'frame-placeholder';
-      stage.append(img, stageBadge, placeholder);
+      stage.append(img, stageEndBadge, stageBadge, placeholder);
 
       const foot = document.createElement('div');
       foot.className = 'card-foot';
@@ -895,13 +939,20 @@ function renderDashboard(group) {
       article.append(stage, foot, resizeHandle);
       accountsGrid.append(article);
 
-      ref = { article, stage, img, stageBadge, placeholder, dot, title, meta, liveBtn, lastFrameAt: null };
+      ref = { article, stage, img, stageBadge, stageEndBadge, placeholder, dot, title, meta, liveBtn, lastFrameAt: null };
       state.cardRefs.set(inst.id, ref);
     }
 
     ref.title.textContent = inst.label;
     ref.img.alt = `Live feed of piloted account ${inst.label}`;
     ref.liveBtn.setAttribute('aria-label', `Watch ${inst.label} live`);
+    if (group.endsAt) {
+      ref.stageEndBadge.textContent =
+        group.status === 'COMPLETED' ? `Ended ${formatEndDateTime(group.endsAt)}` : `Ends ${formatEndDateTime(group.endsAt)}`;
+      ref.stageEndBadge.classList.remove('hidden');
+    } else {
+      ref.stageEndBadge.classList.add('hidden');
+    }
 
     if (ref.clickHandler) ref.liveBtn.removeEventListener('click', ref.clickHandler);
     if (ref.stageClickHandler) ref.stage.removeEventListener('click', ref.stageClickHandler);
@@ -986,6 +1037,7 @@ function disconnectSession() {
   state.group = null;
   state.cardRefs.clear();
   state.frameFetchState.clear();
+  state.clientRenderTimes = [];
   state.measuredFpsByInst.clear();
   measuredFpsPill.textContent = '-- fps';
   accountsGrid.replaceChildren();

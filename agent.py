@@ -290,7 +290,7 @@ def encode_fast_jpeg_bgrx(bmp_bytes: bytes, bm_w: int, bm_h: int, max_width: int
         out_w = max_width
         out_h = max(1, int(bm_h * ratio))
         bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-    ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(90, quality))])
+    ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(95, quality))])
     if not ok:
         raise RuntimeError("cv2.imencode failed")
     return enc.tobytes(), "image/jpeg", out_w, out_h
@@ -338,7 +338,7 @@ def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes
                     ratio = max_width / float(out_w)
                     out_w, out_h = max_width, max(1, int(out_h * ratio))
                     bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(90, quality))])
+                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(95, quality))])
                 if ok:
                     return enc.tobytes(), "image/jpeg", out_w, out_h
             return encode_fast_jpeg_bgrx(bmp_bytes, bm_w, bm_h, max_width, quality)

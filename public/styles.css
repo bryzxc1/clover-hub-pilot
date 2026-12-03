@@ -1037,6 +1037,41 @@ a {
   pointer-events: none;
 }
 
+.frame-stage-end {
+  position: absolute;
+  inset-block-start: 0.65rem;
+  inset-inline-start: 0.65rem;
+  pointer-events: none;
+  background: rgba(11, 16, 27, 0.72);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.guide-section {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius-sm);
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.guide-section strong {
+  font-size: 0.86rem;
+  color: var(--text);
+}
+
+.guide-section p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.guide-cta {
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+}
+
 .frame-placeholder {
   padding: 1.25rem;
   text-align: center;

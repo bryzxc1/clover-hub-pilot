@@ -324,25 +324,39 @@ export function createPilotServer(options = {}) {
       }
     }
 
-    const groupViewers = new Map(); // groupId -> { total, overviewFps, liveInstanceFps: Map<instId, fps> }
+    const groupViewers = new Map(); // groupId -> { total, overviewFps, overviewQuality, liveInstanceFps: Map<instId, { fps, quality }> }
     for (const v of viewers.values()) {
       let info = groupViewers.get(v.groupId);
       if (!info) {
-        info = { total: 0, overviewFps: 0, liveInstanceFps: new Map() };
+        info = { total: 0, overviewFps: 0, overviewQuality: 'sharp', liveInstanceFps: new Map() };
         groupViewers.set(v.groupId, info);
       }
       info.total += 1;
       const reqFps = Number(v.fps) || 5;
+      const qRank = (q) => (q === 'ultra' ? 3 : q === 'sharp' ? 2 : 1);
+      const vQual = v.quality || 'sharp';
+      if (qRank(vQual) > qRank(info.overviewQuality)) info.overviewQuality = vQual;
+
       if (v.tier === 2 && v.liveInstanceId) {
         const liveFps = Math.min(120, Math.max(1, reqFps));
-        const prev = info.liveInstanceFps.get(v.liveInstanceId) || 0;
-        if (liveFps > prev) info.liveInstanceFps.set(v.liveInstanceId, liveFps);
+        const prev = info.liveInstanceFps.get(v.liveInstanceId);
+        if (!prev || liveFps > prev.fps || qRank(vQual) > qRank(prev.quality)) {
+          info.liveInstanceFps.set(v.liveInstanceId, {
+            fps: Math.max(liveFps, prev?.fps || 0),
+            quality: qRank(vQual) >= qRank(prev?.quality) ? vQual : prev.quality,
+          });
+        }
       } else {
-        // Overview grid honors up to 60 FPS (smooth multi-account viewing)
         const gridFps = Math.min(60, Math.max(1, reqFps));
         if (gridFps > info.overviewFps) info.overviewFps = gridFps;
       }
     }
+
+    const qualityProfile = (preset, isLive) => {
+      if (preset === 'ultra') return { maxWidth: 1920, quality: 92 };
+      if (preset === 'sharp') return { maxWidth: 1280, quality: 86 };
+      return { maxWidth: isLive ? 1120 : 960, quality: 76 };
+    };
 
     const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
     const demand = {};
@@ -367,25 +381,27 @@ export function createPilotServer(options = {}) {
         continue;
       }
       if (gv.liveInstanceFps.has(inst.id)) {
-        const fps = gv.liveInstanceFps.get(inst.id);
+        const { fps, quality: preset } = gv.liveInstanceFps.get(inst.id);
+        const prof = qualityProfile(preset, true);
         const intervalMs = Math.max(8, Math.round(1000 / fps));
         demand[agentKey] = {
           tier: 2,
           fps,
           intervalMs,
-          maxWidth: fps >= 60 ? 960 : 1280,
-          quality: fps >= 30 ? 60 : fps >= 15 ? 68 : 74,
+          maxWidth: prof.maxWidth,
+          quality: prof.quality,
           reason: 'active_live',
         };
       } else {
         const fps = Math.max(1, gv.overviewFps);
+        const prof = qualityProfile(gv.overviewQuality, false);
         const intervalMs = Math.max(16, Math.round(1000 / fps));
         demand[agentKey] = {
           tier: 1,
           fps,
           intervalMs,
-          maxWidth: fps >= 30 ? 720 : 960,
-          quality: fps >= 15 ? 60 : 70,
+          maxWidth: prof.maxWidth,
+          quality: prof.quality,
           reason: 'overview',
         };
       }
@@ -924,6 +940,9 @@ export function createPilotServer(options = {}) {
         const rawFps = Number(body.fps);
         if (Number.isFinite(rawFps) && rawFps >= 1) {
           viewer.fps = Math.min(120, Math.max(1, Math.round(rawFps)));
+        }
+        if (['auto', 'sharp', 'ultra'].includes(body.quality)) {
+          viewer.quality = body.quality;
         }
         viewer.lastActiveAt = Date.now();
         if (mode === 'live') {

@@ -84,7 +84,7 @@
             </span>
           </div>
           <p class="subtitle">
-            All client screens are privately encrypted behind access codes. Enter your code to unlock your live accounts and timer.
+            All client screens are privately encrypted behind access codes. <strong>Contact the owner / admin</strong> to get your access code and unlock your live accounts.
           </p>
         </div>
 
@@ -160,19 +160,29 @@
 
           <span class="toolbar-divider" aria-hidden="true"></span>
 
-          <!-- Client FPS Selector (1 to 120 FPS, no Eco 6s) -->
+          <!-- Client Stream Quality Selector (anti-blur control) -->
+          <label class="control-group" for="quality-select">
+            <span>Quality</span>
+            <select id="quality-select" class="select-pill" aria-label="Stream image quality">
+              <option value="auto">Auto</option>
+              <option value="sharp" selected>Sharp (HD)</option>
+              <option value="ultra">Ultra (1080p)</option>
+            </select>
+          </label>
+
+          <!-- Client FPS Selector (1 to 120 FPS) -->
           <label class="control-group" for="fps-select">
             <span>FPS</span>
             <select id="fps-select" class="select-pill" aria-label="Target frame rate">
               <option value="1">1 FPS</option>
-              <option value="5" selected>5 FPS</option>
-              <option value="15">15 FPS</option>
+              <option value="5">5 FPS</option>
+              <option value="15" selected>15 FPS</option>
               <option value="30">30 FPS</option>
               <option value="60">60 FPS</option>
               <option value="120">120 FPS</option>
             </select>
           </label>
-          <span id="measured-fps-pill" class="fps-live-pill" title="Actual received FPS">-- fps</span>
+          <span id="measured-fps-pill" class="fps-live-pill" title="Actual smooth received FPS">-- fps</span>
         </div>
       </div>
 
@@ -237,14 +247,23 @@
     </div>
   </footer>
 
-  <!-- Native Help Popover -->
+  <!-- Improved Native Help Popover -->
   <div id="client-help-popover" class="help-popover" popover="auto">
-    <h2>Quick Guide for Clients</h2>
-    <ul>
-      <li><strong>Unlock Your Accounts:</strong> Enter your pilot access code at the top to view all of your grouped accounts live.</li>
-      <li><strong>Resize &amp; Reorder:</strong> Drag the bottom-right corner of any card to resize (double-click to reset), or drag the 6-dot grip to move accounts around with zero overlap.</li>
-      <li><strong>FPS Control (1–120 FPS):</strong> Lower FPS on mobile data to prevent lag, or raise up to 120 FPS for smooth real-time streaming.</li>
-    </ul>
+    <h2>Clover Hub Pilot — Client Guide</h2>
+    <div class="stack-sm">
+      <div class="guide-section guide-cta">
+        <strong>Need an Access Code?</strong>
+        <p>Contact the <strong>owner / admin</strong> to get your private access code (format: <code>PLT-XXXX-XXXX</code>) or a direct share link.</p>
+      </div>
+      <div class="guide-section">
+        <strong>Live Overview &amp; Account Tabs</strong>
+        <p>View all your piloted accounts side-by-side, or tap any account tab at the top for wide focused live view.</p>
+      </div>
+      <div class="guide-section">
+        <strong>Sharpness, FPS &amp; Card Controls</strong>
+        <p>Set <strong>Quality</strong> to <em>Sharp (HD)</em> or <em>Ultra (1080p)</em> if text looks blurry, adjust <strong>FPS</strong> for smoothness, drag any card corner to resize, or drag the 6-dot grip to reorder.</p>
+      </div>
+    </div>
   </div>
 
   <!-- Fullscreen / Quick Modal Live Watch -->
@@ -258,6 +277,14 @@
         </span>
       </div>
       <div class="row-actions">
+        <label class="control-group" for="modal-quality-select">
+          <span>Quality</span>
+          <select id="modal-quality-select" class="select-pill" aria-label="Live modal stream quality">
+            <option value="auto">Auto</option>
+            <option value="sharp" selected>Sharp (HD)</option>
+            <option value="ultra">Ultra (1080p)</option>
+          </select>
+        </label>
         <label class="control-group" for="modal-fps-select">
           <span>FPS</span>
           <select id="modal-fps-select" class="select-pill" aria-label="Live modal frame rate">
