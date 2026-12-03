@@ -3,3 +3,4 @@ Pillow>=10.0.0
 pywin32>=306
 opencv-python-headless>=4.9.0
 numpy>=1.26.0
+windows-capture>=2.0.1

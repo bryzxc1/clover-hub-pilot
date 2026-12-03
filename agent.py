@@ -37,6 +37,12 @@ except ImportError:
     HAS_CV2 = False
 
 try:
+    from windows_capture import WindowsCapture, Frame as WgcFrame, InternalCaptureControl as WgcInternalControl
+    HAS_WGC = True
+except Exception:
+    HAS_WGC = False
+
+try:
     import win32gui
     import win32process
     import win32ui
@@ -281,14 +287,13 @@ def enumerate_windows(filter_terms: list[str], include_managers: bool = False, m
     return found
 
 
-def encode_fast_jpeg_bgrx(bmp_bytes: bytes, bm_w: int, bm_h: int, max_width: int, quality: int) -> tuple[bytes, str, int, int]:
-    arr = np.frombuffer(bmp_bytes, dtype=np.uint8).reshape((bm_h, bm_w, 4))
-    bgr = arr[:, :, :3]
-    out_w, out_h = bm_w, bm_h
-    if max_width > 0 and bm_w > max_width:
-        ratio = max_width / float(bm_w)
+def encode_bgr_jpeg(bgr: np.ndarray, max_width: int, quality: int) -> tuple[bytes, str, int, int]:
+    """Resize if needed and encode an OpenCV BGR array to JPEG bytes."""
+    out_w, out_h = bgr.shape[1], bgr.shape[0]
+    if max_width > 0 and out_w > max_width:
+        ratio = max_width / float(out_w)
         out_w = max_width
-        out_h = max(1, int(bm_h * ratio))
+        out_h = max(1, int(out_h * ratio))
         bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
     ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(95, quality))])
     if not ok:
@@ -296,29 +301,166 @@ def encode_fast_jpeg_bgrx(bmp_bytes: bytes, bm_w: int, bm_h: int, max_width: int
     return enc.tobytes(), "image/jpeg", out_w, out_h
 
 
-def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes, str, int, int] | None:
+def encode_fast_jpeg_bgrx(bmp_bytes: bytes, bm_w: int, bm_h: int, max_width: int, quality: int) -> tuple[bytes, str, int, int]:
+    arr = np.frombuffer(bmp_bytes, dtype=np.uint8).reshape((bm_h, bm_w, 4))
+    return encode_bgr_jpeg(arr[:, :, :3], max_width, quality)
+
+
+def is_window_unoccluded(hwnd: int, rect: tuple[int, int, int, int]) -> bool:
+    """Check if any visible, non-cloaked window overlaps hwnd above it in Z-order."""
+    if win32gui.GetForegroundWindow() == hwnd:
+        return True
+    left, top, right, bottom = rect
+    cloaked = ctypes.c_int(0)
+    cur = hwnd
+    try:
+        while True:
+            cur = win32gui.GetWindow(cur, 3)  # GW_HWNDPREV
+            if not cur:
+                return True
+            if not win32gui.IsWindowVisible(cur) or win32gui.IsIconic(cur):
+                continue
+            if ctypes.windll.dwmapi.DwmGetWindowAttribute(cur, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0 and cloaked.value:
+                continue
+            cl, ct, cr, cb = win32gui.GetWindowRect(cur)
+            if cr <= cl or cb <= ct:
+                continue
+            if cr > left and cl < right and cb > top and ct < bottom:
+                return False
+    except Exception:
+        return False
+
+
+class WgcSession:
+    """Persistent Windows Graphics Capture session for a single HWND (zero-flicker, works behind other windows)."""
+
+    def __init__(self, hwnd: int):
+        self.hwnd = hwnd
+        self.lock = threading.Lock()
+        self.latest_bgr: np.ndarray | None = None
+        self.closed = False
+        self.failed = False
+        self.ctrl = None
+        self.started_at = time.monotonic()
+        self._start()
+
+    def _start(self):
+        for border in (False, None):
+            try:
+                cap = WindowsCapture(
+                    cursor_capture=False,
+                    draw_border=border,
+                    minimum_update_interval=8,
+                    window_hwnd=self.hwnd,
+                )
+
+                @cap.event
+                def on_frame_arrived(frame: WgcFrame, control: WgcInternalControl):
+                    if self.closed:
+                        control.stop()
+                        return
+                    bgr = frame.frame_buffer[:, :, :3].copy()
+                    with self.lock:
+                        self.latest_bgr = bgr
+
+                @cap.event
+                def on_closed():
+                    self.closed = True
+
+                self.ctrl = cap.start_free_threaded()
+                return
+            except Exception:
+                continue
+        self.failed = True
+        self.closed = True
+
+    def get_latest(self) -> np.ndarray | None:
+        with self.lock:
+            return self.latest_bgr
+
+    def stop(self):
+        self.closed = True
+        ctrl = self.ctrl
+        self.ctrl = None
+        if ctrl is not None:
+            try:
+                ctrl.stop()
+            except Exception:
+                pass
+
+
+class WgcPool:
+    """Manages active WGC sessions only for windows currently being watched (Tier > 0)."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sessions: dict[int, WgcSession] = {}
+
+    def get_frame(self, hwnd: int) -> np.ndarray | None:
+        if not (HAS_WGC and HAS_CV2):
+            return None
+        with self.lock:
+            sess = self.sessions.get(hwnd)
+            if sess and (sess.closed or sess.failed):
+                self.sessions.pop(hwnd, None)
+                sess = None
+            if sess is None:
+                sess = WgcSession(hwnd)
+                self.sessions[hwnd] = sess
+        if sess.failed:
+            return None
+        frame = sess.get_latest()
+        if frame is None and (time.monotonic() - sess.started_at) < 0.35:
+            deadline = sess.started_at + 0.35
+            while frame is None and not sess.closed and time.monotonic() < deadline:
+                time.sleep(0.015)
+                frame = sess.get_latest()
+        return frame
+
+    def sync_active(self, active_hwnds: set[int]):
+        stale: list[WgcSession] = []
+        with self.lock:
+            for hwnd in list(self.sessions):
+                sess = self.sessions[hwnd]
+                if hwnd not in active_hwnds or sess.closed or sess.failed or win32gui.IsIconic(hwnd):
+                    stale.append(self.sessions.pop(hwnd))
+        for sess in stale:
+            sess.stop()
+
+    def stop_all(self):
+        with self.lock:
+            stale = list(self.sessions.values())
+            self.sessions.clear()
+        for sess in stale:
+            sess.stop()
+
+
+def capture_window_frame(
+    hwnd: int,
+    max_width: int,
+    quality: int,
+    wgc_pool: WgcPool | None = None,
+) -> tuple[bytes, str, int, int] | None:
     if not HAS_WIN32 or not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):
         return None
     try:
+        # 1. Preferred: Windows Graphics Capture (zero blink/flash even for background/covered windows)
+        if wgc_pool is not None and HAS_WGC and HAS_CV2:
+            bgr = wgc_pool.get_frame(hwnd)
+            if bgr is not None:
+                return encode_bgr_jpeg(bgr, max_width, quality)
+
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
         width = right - left
         height = bottom - top
         if width <= 0 or height <= 0:
             return None
 
-        # When the window is in the foreground, grab its screen rect directly (zero PrintWindow flicker).
-        if win32gui.GetForegroundWindow() == hwnd:
+        # 2. Zero-flicker screen rect capture whenever the window isn't covered by another window
+        if is_window_unoccluded(hwnd, (left, top, right, bottom)):
             grab = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
             if HAS_CV2:
-                bgr = cv2.cvtColor(np.array(grab), cv2.COLOR_RGB2BGR)
-                out_w, out_h = bgr.shape[1], bgr.shape[0]
-                if max_width > 0 and out_w > max_width:
-                    ratio = max_width / float(out_w)
-                    out_w, out_h = max_width, max(1, int(out_h * ratio))
-                    bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(95, quality))])
-                if ok:
-                    return enc.tobytes(), "image/jpeg", out_w, out_h
+                return encode_bgr_jpeg(cv2.cvtColor(np.array(grab), cv2.COLOR_RGB2BGR), max_width, quality)
             if max_width > 0 and grab.width > max_width:
                 ratio = max_width / float(grab.width)
                 grab = grab.resize((max_width, max(1, int(grab.height * ratio))), Image.Resampling.BILINEAR)
@@ -326,6 +468,7 @@ def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes
             grab.save(buf, format="JPEG", quality=max(45, min(95, quality)), optimize=False)
             return buf.getvalue(), "image/jpeg", grab.width, grab.height
 
+        # 3. Last-resort fallback only if WGC is unavailable and window is occluded
         hwnd_dc = win32gui.GetWindowDC(hwnd)
         mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
         save_dc = mfc_dc.CreateCompatibleDC()
@@ -333,7 +476,6 @@ def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes
         bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
         save_dc.SelectObject(bitmap)
 
-        # Only use PW_RENDERFULLCONTENT; never fall back to PrintWindow(..., 0) which sends WM_PRINT and flashes white.
         res = ctypes.windll.user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), PW_RENDERFULLCONTENT)
         if res != 1:
             win32gui.DeleteObject(bitmap.GetHandle())
@@ -441,6 +583,7 @@ class PilotAgent:
         self.wake_event = threading.Event()
         self.stop_event = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=6)
+        self.wgc_pool = WgcPool()
 
     def get_session(self) -> requests.Session:
         sess = getattr(self.thread_local, "session", None)
@@ -528,7 +671,7 @@ class PilotAgent:
             if self.demo:
                 captured = render_demo_frame(inst, tier, fps, seq, max_w, quality)
             else:
-                captured = capture_window_frame(int(inst["hwnd"]), max_w, quality)
+                captured = capture_window_frame(int(inst["hwnd"]), max_w, quality, wgc_pool=self.wgc_pool)
 
             if captured:
                 frame_bytes, mime, fw, fh = captured
@@ -554,14 +697,19 @@ class PilotAgent:
         while not self.stop_event.is_set():
             now = time.monotonic()
             next_wait = 0.5
+            active_hwnds: set[int] = set()
 
             with self.lock:
                 for inst_id, rule in self.demand.items():
                     tier = int(rule.get("tier", 0))
-                    if tier <= 0 or inst_id in self.in_flight:
+                    if tier <= 0:
                         continue
                     inst = self.instances.get(inst_id)
                     if not inst:
+                        continue
+                    if not self.demo:
+                        active_hwnds.add(int(inst["hwnd"]))
+                    if inst_id in self.in_flight:
                         continue
                     interval_s = max(0.008, float(rule.get("intervalMs", 200)) / 1000.0)
                     last_t = self.last_capture_at.get(inst_id, 0.0)
@@ -572,6 +720,9 @@ class PilotAgent:
                     else:
                         next_wait = min(next_wait, due_in)
 
+            if not self.demo:
+                self.wgc_pool.sync_active(active_hwnds)
+
             self.wake_event.wait(timeout=max(0.005, min(next_wait, 0.5)))
             self.wake_event.clear()
 
@@ -581,7 +732,8 @@ class PilotAgent:
         ):
             print("[SECURITY WARNING] Non-localhost server is using plain http://! Use https:// when hosted.", flush=True)
         enc = "OpenCV TurboJPEG" if HAS_CV2 else "Pillow JPEG"
-        mode = "DEMO (3 simulated accounts)" if self.demo else f"WINDOWS CAPTURE (filter={self.filter_terms or 'ALL'})"
+        cap_backend = "WGC (Zero-Flicker)" if (HAS_WGC and HAS_CV2) else "Win32 Screen/PrintWindow"
+        mode = "DEMO (3 simulated accounts)" if self.demo else f"WINDOWS CAPTURE (filter={self.filter_terms or 'ALL'}, {cap_backend})"
         print(f"[Agent:{self.machine_id}] Starting Clover Hub Pilot Agent -> {self.server_url} | Mode: {mode} | Encoder: {enc}", flush=True)
         t_sse = threading.Thread(target=self.sse_demand_loop, daemon=True)
         t_hb = threading.Thread(target=self.heartbeat_loop, daemon=True)
@@ -592,6 +744,7 @@ class PilotAgent:
         except KeyboardInterrupt:
             print("\n[Agent] Shutting down cleanly...", flush=True)
             self.stop_event.set()
+            self.wgc_pool.stop_all()
             self.pool.shutdown(wait=False)
 
 
