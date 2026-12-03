@@ -1101,7 +1101,7 @@ function renderOverview(force = false) {
     );
   } else {
     overviewHealthBadge.className = 'badge badge-running';
-    overviewHealthBadge.replaceChildren(makeDot('online'), document.createTextNode(`All Healthy (${onlineCount} Online)`));
+    overviewHealthBadge.replaceChildren(makeDot('online'), document.createTextNode(`All Working (${onlineCount} Online)`));
   }
 
   for (const btn of overviewFilterBtns) {
