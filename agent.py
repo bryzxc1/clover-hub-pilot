@@ -602,6 +602,13 @@ def main():
 
     filter_terms = [x for x in args.filter.split(",") if x.strip()]
     agent = PilotAgent(args.server, token, filter_terms, demo=args.demo, include_managers=args.include_managers, machine_id=args.pc)
+    _instance_mutex = None
+    if os.name == "nt":
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", agent.machine_id)
+        _instance_mutex = ctypes.windll.kernel32.CreateMutexW(None, False, f"Local\\CloverHubPilotAgent_{safe_id}")
+        if ctypes.windll.kernel32.GetLastError() == 183:
+            print(f"[Agent:{agent.machine_id}] Already running — skipping duplicate launch.", flush=True)
+            sys.exit(0)
     agent.run()
 
 
