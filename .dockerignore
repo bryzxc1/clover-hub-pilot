@@ -1,0 +1,13 @@
+data/
+*.db
+*.db-wal
+*.db-shm
+*.py
+*.bat
+requirements.txt
+__pycache__/
+test.mjs
+.env
+.git
+.gitignore
+README.md

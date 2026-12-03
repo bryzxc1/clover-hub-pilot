@@ -1,0 +1,1039 @@
+import {
+  createIcon,
+  formatClock,
+  formatRelativeTime,
+  initAriaValidation,
+  initThemeToggle,
+  showToast,
+} from '/shared.mjs';
+
+initThemeToggle();
+initAriaValidation();
+
+const DEFAULT_CARD_WIDTH = 420;
+const MIN_CARD_WIDTH = 240;
+const MAX_CARD_WIDTH = 960;
+const VALID_FPS = ['1', '5', '15', '30', '60', '120'];
+
+const headerClientsCount = document.getElementById('header-clients-count');
+const headerInstancesCount = document.getElementById('header-instances-count');
+const headerAgentDot = document.getElementById('header-agent-dot');
+const showcaseSummaryText = document.getElementById('showcase-summary-text');
+const showcaseGrid = document.getElementById('showcase-grid');
+
+const entryView = document.getElementById('code-entry-view');
+const dashboardView = document.getElementById('dashboard-view');
+const codeForm = document.getElementById('code-form');
+const codeInput = document.getElementById('access-code');
+const serverErrorEl = document.getElementById('server-error');
+const lookupBtn = document.getElementById('lookup-btn');
+
+const accountTabsEl = document.getElementById('account-tabs');
+const sessionHeading = document.getElementById('session-heading');
+const sessionSubtitle = document.getElementById('session-subtitle');
+const sessionStatusBadge = document.getElementById('session-status-badge');
+const codeDisplay = document.getElementById('code-display');
+const sessionNotes = document.getElementById('session-notes');
+const timerClock = document.getElementById('timer-clock');
+const timerProgress = document.getElementById('timer-progress');
+const leaveCodeBtn = document.getElementById('leave-code-btn');
+const groupPrivacyBanner = document.getElementById('group-privacy-banner');
+const emptyAccountsMsg = document.getElementById('empty-accounts-msg');
+const accountsGrid = document.getElementById('accounts-grid');
+const connectionState = document.getElementById('connection-state');
+
+const fpsSelect = document.getElementById('fps-select');
+const modalFpsSelect = document.getElementById('modal-fps-select');
+const measuredFpsPill = document.getElementById('measured-fps-pill');
+
+const focusView = document.getElementById('focus-account-view');
+const focusFrameImg = document.getElementById('focus-frame-img');
+const focusPlaceholder = document.getElementById('focus-placeholder');
+const focusAccountTitle = document.getElementById('focus-account-title');
+const focusMetaText = document.getElementById('focus-meta-text');
+const focusDot = document.getElementById('focus-dot');
+const focusFullscreenBtn = document.getElementById('focus-fullscreen-btn');
+const focusBackBtn = document.getElementById('focus-back-btn');
+
+const liveDialog = document.getElementById('live-dialog');
+const liveDialogTitle = document.getElementById('live-dialog-title');
+const liveFrameImg = document.getElementById('live-frame-img');
+const livePlaceholder = document.getElementById('live-placeholder');
+const liveStatusText = document.getElementById('live-status-text');
+const liveClockMini = document.getElementById('live-clock-mini');
+
+function loadCardWidths() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('clover_card_widths') || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const state = {
+  code: '',
+  viewerId: crypto.randomUUID(),
+  group: null,
+  syncRemainingSec: 0,
+  syncAtMs: Date.now(),
+  eventSource: null,
+  publicEventSource: null,
+  activeTab: 'overview',
+  modalInstanceId: null,
+  fps: Number(localStorage.getItem('clover_pilot_fps') || '15'),
+  cardWidths: loadCardWidths(),
+  customOrder: [],
+  draggedId: null,
+  liveKeepaliveTimer: null,
+  cardRefs: new Map(),
+  frameFetchState: new Map(),
+  measuredFpsByInst: new Map(),
+};
+
+const fpsStr = VALID_FPS.includes(String(state.fps)) ? String(state.fps) : '15';
+state.fps = Number(fpsStr);
+fpsSelect.value = fpsStr;
+modalFpsSelect.value = fpsStr;
+
+// ---------------- INSTANT PUBLIC STATS & 6x6 MARKETING SHOWCASE ----------------
+function renderPublicShowcase(data) {
+  if (!data) return;
+  headerClientsCount.textContent = String(data.activeClients ?? 0);
+  headerInstancesCount.textContent = String(data.runningInstances ?? 0);
+  headerAgentDot.className = data.agentOnline ? 'status-dot status-dot-online' : 'status-dot status-dot-warn';
+  showcaseSummaryText.textContent = `${data.activeClients} active client${data.activeClients === 1 ? '' : 's'} · ${data.runningInstances} game instance${data.runningInstances === 1 ? '' : 's'} online`;
+
+  if (entryView.classList.contains('hidden')) return;
+
+  showcaseGrid.replaceChildren();
+  const slots = data.slots || [];
+  if (!slots.length) {
+    const empty = document.createElement('div');
+    empty.className = 'panel showcase-empty';
+    empty.append(
+      Object.assign(document.createElement('strong'), { textContent: 'All Pilot Rigs Ready' }),
+      Object.assign(document.createElement('p'), {
+        className: 'subtitle',
+        textContent: 'No active game instances right now. Enter your client access code above or message Clover Hub Pilot to start a session.',
+      })
+    );
+    showcaseGrid.append(empty);
+    return;
+  }
+
+  for (const slot of slots) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'showcase-slot';
+    btn.dataset.state = 'active';
+    const labelNum = String(slot.slot).padStart(2, '0');
+
+    const stage = document.createElement('div');
+    stage.className = 'showcase-slot-stage';
+    const lockCard = document.createElement('div');
+    lockCard.className = 'showcase-lock-card';
+    lockCard.append(
+      createIcon('lock'),
+      Object.assign(document.createElement('strong'), { textContent: `Instance #${labelNum}` }),
+      Object.assign(document.createElement('span'), { textContent: 'Private · Code Required' })
+    );
+    stage.append(lockCard);
+
+    const foot = document.createElement('div');
+    foot.className = 'showcase-slot-foot';
+    const left = document.createElement('span');
+    left.className = 'row-actions';
+    const dot = document.createElement('span');
+    dot.setAttribute('aria-hidden', 'true');
+    dot.className = 'status-dot status-dot-online';
+    left.append(dot, document.createTextNode('Online'));
+
+    const right = document.createElement('span');
+    right.className = 'frame-meta';
+    right.textContent = 'Locked';
+    foot.append(left, right);
+
+    btn.append(stage, foot);
+    btn.addEventListener('click', () => {
+      codeInput.focus();
+      codeInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showToast('Enter your client access code at the top to unlock your live accounts.');
+    });
+    showcaseGrid.append(btn);
+  }
+}
+
+function closePublicShowcaseSse() {
+  if (state.publicEventSource) {
+    state.publicEventSource.close();
+    state.publicEventSource = null;
+  }
+}
+
+function connectPublicShowcaseSse() {
+  if (state.publicEventSource || state.eventSource) return;
+  const es = new EventSource('/api/public/events');
+  state.publicEventSource = es;
+  es.addEventListener('showcase', (ev) => {
+    renderPublicShowcase(JSON.parse(ev.data));
+  });
+}
+
+connectPublicShowcaseSse();
+
+// ---------------- PER-CARD INDEPENDENT RESIZE & DRAG-TO-MOVE ----------------
+function applySingleCardWidth(cardEl, instId, px, persist = true) {
+  const clamped = Math.round(Math.max(MIN_CARD_WIDTH, Math.min(MAX_CARD_WIDTH, Number(px) || DEFAULT_CARD_WIDTH)));
+  cardEl.style.setProperty('--this-card-w', `${clamped}px`);
+  state.cardWidths[instId] = clamped;
+  if (persist) localStorage.setItem('clover_card_widths', JSON.stringify(state.cardWidths));
+  return clamped;
+}
+
+function loadSavedOrder(code) {
+  try {
+    const raw = localStorage.getItem(`clover_order_${code}`);
+    const arr = JSON.parse(raw || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomOrder() {
+  if (!state.code) return;
+  const order = [...accountsGrid.children].map((el) => el.dataset.instanceId).filter(Boolean);
+  state.customOrder = order;
+  localStorage.setItem(`clover_order_${state.code}`, JSON.stringify(order));
+}
+
+function orderedInstances(instances) {
+  if (!state.customOrder.length) return instances;
+  const idxMap = new Map(state.customOrder.map((id, i) => [id, i]));
+  return instances.toSorted((a, b) => {
+    const ia = idxMap.has(a.id) ? idxMap.get(a.id) : 9999;
+    const ib = idxMap.has(b.id) ? idxMap.get(b.id) : 9999;
+    return ia - ib;
+  });
+}
+
+function attachCornerResize(handleBtn, cardEl, tooltipEl, instId) {
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+  let startWidth = DEFAULT_CARD_WIDTH;
+
+  handleBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    startWidth = cardEl.getBoundingClientRect().width || state.cardWidths[instId] || DEFAULT_CARD_WIDTH;
+    cardEl.classList.add('is-resizing');
+    handleBtn.setPointerCapture(e.pointerId);
+  });
+
+  handleBtn.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const dy = (e.clientY - startY) * 1.4;
+    const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+    const w = applySingleCardWidth(cardEl, instId, startWidth + delta, false);
+    tooltipEl.textContent = `${w}px · Double-click to reset`;
+  });
+
+  const endDrag = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    cardEl.classList.remove('is-resizing');
+    try {
+      handleBtn.releasePointerCapture(e.pointerId);
+    } catch {
+      // already released
+    }
+    localStorage.setItem('clover_card_widths', JSON.stringify(state.cardWidths));
+    tooltipEl.textContent = 'Drag to resize. Double-click to reset.';
+  };
+
+  handleBtn.addEventListener('pointerup', endDrag);
+  handleBtn.addEventListener('pointercancel', endDrag);
+
+  handleBtn.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    applySingleCardWidth(cardEl, instId, DEFAULT_CARD_WIDTH, true);
+    showToast('Card resized back to default.');
+  });
+}
+
+function attachCardDragReorder(cardEl, gripBtn, instId) {
+  // Enable draggable when user grabs the 6-dot grip handle
+  gripBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    cardEl.draggable = true;
+  });
+  gripBtn.addEventListener('pointerup', () => {
+    cardEl.draggable = false;
+  });
+  gripBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+
+  cardEl.addEventListener('dragstart', (e) => {
+    if (!cardEl.draggable) {
+      e.preventDefault();
+      return;
+    }
+    state.draggedId = instId;
+    cardEl.classList.add('is-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', instId);
+  });
+
+  cardEl.addEventListener('dragend', () => {
+    cardEl.draggable = false;
+    cardEl.classList.remove('is-dragging');
+    state.draggedId = null;
+    accountsGrid.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+  });
+
+  cardEl.addEventListener('dragover', (e) => {
+    if (!state.draggedId || state.draggedId === instId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    cardEl.classList.add('is-drop-target');
+  });
+
+  cardEl.addEventListener('dragleave', (e) => {
+    if (!cardEl.contains(e.relatedTarget)) {
+      cardEl.classList.remove('is-drop-target');
+    }
+  });
+
+  cardEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    cardEl.classList.remove('is-drop-target');
+    const sourceId = state.draggedId;
+    if (!sourceId || sourceId === instId) return;
+    const sourceEl = state.cardRefs.get(sourceId)?.article;
+    if (!sourceEl) return;
+
+    const children = [...accountsGrid.children];
+    const srcIdx = children.indexOf(sourceEl);
+    const dstIdx = children.indexOf(cardEl);
+    if (srcIdx < dstIdx) {
+      accountsGrid.insertBefore(sourceEl, cardEl.nextSibling);
+    } else {
+      accountsGrid.insertBefore(sourceEl, cardEl);
+    }
+    saveCustomOrder();
+    renderTabs();
+  });
+}
+
+// ---------------- TIMER & LIVE FPS DISPLAY ----------------
+function currentRemainingSec() {
+  if (!state.group) return 0;
+  if (state.group.status !== 'RUNNING') return Math.max(0, state.syncRemainingSec);
+  const elapsed = Math.max(0, Math.floor((Date.now() - state.syncAtMs) / 1000));
+  return Math.max(0, state.syncRemainingSec - elapsed);
+}
+
+function updateClockUi() {
+  if (!state.group) return;
+  const rem = currentRemainingSec();
+  const formatted = formatClock(rem);
+  timerClock.textContent = formatted;
+  liveClockMini.textContent = formatted;
+  const total = Math.max(1, state.group.durationSec || 1);
+  const pct = Math.min(100, Math.max(0, (rem / total) * 100));
+  timerProgress.value = pct;
+  const hue = pct <= 10 ? 0 : pct <= 25 ? 38 : 158;
+  timerProgress.style.setProperty('--progress-hue', String(hue));
+
+  const now = Date.now();
+  for (const ref of state.cardRefs.values()) {
+    if (ref.lastFrameAt) {
+      ref.meta.textContent = formatRelativeTime(ref.lastFrameAt, now);
+    }
+  }
+}
+
+setInterval(updateClockUi, 1000);
+
+function setServerError(msg) {
+  serverErrorEl.textContent = msg || '';
+  serverErrorEl.classList.toggle('visible', Boolean(msg));
+}
+
+// ---------------- MJPEG & FALLBACK STREAMING ENGINE ----------------
+function streamUrl(instanceId) {
+  return `/api/client/stream/${encodeURIComponent(instanceId)}?code=${encodeURIComponent(state.code)}&v=${Date.now()}`;
+}
+
+function useDirectMjpegForGrid() {
+  // Never hold multiple persistent MJPEG connections in Overview so Chrome's 6-connection HTTP/1.1 limit
+  // ALWAYS stays free for instant button clicks in both Client & Admin tabs!
+  // Native MJPEG (1 slot max) is reserved for Focused Single-Account View & Live Modal.
+  return false;
+}
+
+function stopImgStream(imgEl) {
+  if (imgEl.dataset.streamActive) {
+    imgEl.onerror = null;
+    imgEl.removeAttribute('src');
+    imgEl.classList.add('hidden');
+    delete imgEl.dataset.streamActive;
+  }
+}
+
+// IMPORTANT: Chrome/Edge NEVER fire img.onload on multipart/x-mixed-replace (MJPEG) streams!
+// So we reveal the <img> immediately when starting the stream, and fall back gracefully to /frame/ on error.
+function startImgStream(imgEl, placeholderEl, instanceId, slotKey) {
+  if (imgEl.dataset.streamActive === instanceId) {
+    imgEl.classList.remove('hidden');
+    if (placeholderEl) placeholderEl.classList.add('hidden');
+    return;
+  }
+  imgEl.dataset.streamActive = instanceId;
+  imgEl.onerror = () => {
+    delete imgEl.dataset.streamActive;
+    // Automatic seamless fallback to single-frame fetch if MJPEG stream drops or is blocked
+    const url = `/api/client/frame/${encodeURIComponent(instanceId)}?code=${encodeURIComponent(state.code)}&t=${Date.now()}`;
+    preloadAndSwap(slotKey, imgEl, placeholderEl, url);
+  };
+  imgEl.src = streamUrl(instanceId);
+  imgEl.classList.remove('hidden');
+  if (placeholderEl) placeholderEl.classList.add('hidden');
+}
+
+function preloadAndSwap(slotKey, imgEl, placeholderEl, url) {
+  let slot = state.frameFetchState.get(slotKey);
+  if (!slot) {
+    slot = { loading: false, pendingUrl: null };
+    state.frameFetchState.set(slotKey, slot);
+  }
+  if (slot.loading) {
+    slot.pendingUrl = url;
+    return;
+  }
+  slot.loading = true;
+  const loader = new Image();
+  const finish = () => {
+    slot.loading = false;
+    if (slot.pendingUrl) {
+      const next = slot.pendingUrl;
+      slot.pendingUrl = null;
+      preloadAndSwap(slotKey, imgEl, placeholderEl, next);
+    }
+  };
+  loader.onload = () => {
+    imgEl.src = url;
+    imgEl.classList.remove('hidden');
+    if (placeholderEl) placeholderEl.classList.add('hidden');
+    finish();
+  };
+  loader.onerror = finish;
+  loader.src = url;
+}
+
+function activeLiveTargetId() {
+  if (state.modalInstanceId && liveDialog.open) return state.modalInstanceId;
+  if (state.activeTab !== 'overview') return state.activeTab;
+  return null;
+}
+
+async function syncViewerMode() {
+  if (!state.code) return;
+  const targetId = activeLiveTargetId();
+  const mode = targetId ? 'live' : 'overview';
+  const fps = Math.max(1, Number(state.fps) || 15);
+
+  try {
+    await fetch('/api/client/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: state.code,
+        viewerId: state.viewerId,
+        mode,
+        instanceId: targetId,
+        fps,
+      }),
+    });
+  } catch {
+    // SSE handles reconnection
+  }
+
+  clearInterval(state.liveKeepaliveTimer);
+  if (targetId) {
+    state.liveKeepaliveTimer = setInterval(() => {
+      if (activeLiveTargetId()) {
+        syncViewerMode();
+      }
+    }, 30_000);
+  }
+  updateSubtitleText();
+}
+
+function updateSubtitleText() {
+  if (!state.group) return;
+  const targetId = activeLiveTargetId();
+  if (targetId) {
+    sessionSubtitle.textContent = `${state.group.clientName} · Live Focus (${state.fps} FPS target)`;
+  } else {
+    sessionSubtitle.textContent = `${state.group.clientName} · Target ${state.fps} FPS · Drag any card corner to resize · Drag 6-dot grip to move`;
+  }
+}
+
+fpsSelect.addEventListener('change', () => {
+  state.fps = Math.max(1, Number(fpsSelect.value) || 15);
+  modalFpsSelect.value = String(state.fps);
+  localStorage.setItem('clover_pilot_fps', String(state.fps));
+  syncViewerMode();
+  showToast(`Target stream rate set to ${state.fps} FPS`);
+});
+
+modalFpsSelect.addEventListener('change', () => {
+  state.fps = Math.max(1, Number(modalFpsSelect.value) || 30);
+  fpsSelect.value = String(state.fps);
+  localStorage.setItem('clover_pilot_fps', String(state.fps));
+  syncViewerMode();
+});
+
+function refreshInstanceFrame(instanceId, updatedAt, measuredFps) {
+  if (!state.code || !state.group) return;
+  if (typeof measuredFps === 'number') {
+    state.measuredFpsByInst.set(instanceId, measuredFps);
+    const targetId = activeLiveTargetId();
+    const displayFps = targetId
+      ? state.measuredFpsByInst.get(targetId) ?? measuredFps
+      : Math.max(...state.measuredFpsByInst.values(), 0);
+    measuredFpsPill.textContent = `${displayFps} fps`;
+  }
+
+  const ref = state.cardRefs.get(instanceId);
+  if (ref) {
+    ref.lastFrameAt = updatedAt || Date.now();
+    ref.meta.textContent = formatRelativeTime(ref.lastFrameAt);
+    if (state.activeTab === 'overview' && !liveDialog.open && !ref.img.dataset.streamActive) {
+      const url = `/api/client/frame/${encodeURIComponent(instanceId)}?code=${encodeURIComponent(state.code)}&t=${ref.lastFrameAt}`;
+      preloadAndSwap(`card:${instanceId}`, ref.img, ref.placeholder, url);
+    }
+  }
+  if (state.activeTab === instanceId) {
+    if (!focusFrameImg.dataset.streamActive) {
+      const url = `/api/client/frame/${encodeURIComponent(instanceId)}?code=${encodeURIComponent(state.code)}&t=${updatedAt || Date.now()}`;
+      preloadAndSwap(`focus:${instanceId}`, focusFrameImg, focusPlaceholder, url);
+    }
+    const fpsNow = state.measuredFpsByInst.get(instanceId);
+    focusMetaText.textContent =
+      typeof fpsNow === 'number'
+        ? `Live stream (${fpsNow} fps actual · ${state.fps} FPS target)`
+        : `Live stream (${state.fps} FPS target)`;
+  }
+  if (state.modalInstanceId === instanceId && liveDialog.open) {
+    if (!liveFrameImg.dataset.streamActive) {
+      const url = `/api/client/frame/${encodeURIComponent(instanceId)}?code=${encodeURIComponent(state.code)}&t=${updatedAt || Date.now()}`;
+      preloadAndSwap(`modal:${instanceId}`, liveFrameImg, livePlaceholder, url);
+    }
+    const fpsNow = state.measuredFpsByInst.get(instanceId);
+    liveStatusText.textContent =
+      typeof fpsNow === 'number'
+        ? `Live stream (${fpsNow} fps actual · ${state.fps} FPS target)`
+        : `Live stream (${state.fps} FPS target)`;
+  }
+}
+
+function stopAllGridStreams() {
+  for (const ref of state.cardRefs.values()) {
+    stopImgStream(ref.img);
+  }
+}
+
+function openLiveModal(inst) {
+  state.modalInstanceId = inst.id;
+  stopAllGridStreams();
+  stopImgStream(focusFrameImg);
+  liveDialogTitle.textContent = inst.label;
+  liveStatusText.textContent = `Live stream (${state.fps} FPS target)`;
+  liveDialog.showModal();
+  syncViewerMode();
+  startImgStream(liveFrameImg, livePlaceholder, inst.id, `modal:${inst.id}`);
+}
+
+liveDialog.addEventListener('close', () => {
+  liveDialog.returnValue = '';
+  stopImgStream(liveFrameImg);
+  state.modalInstanceId = null;
+  renderActiveViewMode();
+  syncViewerMode();
+});
+
+function selectTab(tabId) {
+  state.activeTab = tabId;
+  renderTabs();
+  renderActiveViewMode();
+  syncViewerMode();
+}
+
+focusBackBtn.addEventListener('click', () => selectTab('overview'));
+focusFullscreenBtn.addEventListener('click', () => {
+  if (!state.group || state.activeTab === 'overview') return;
+  const inst = state.group.instances.find((i) => i.id === state.activeTab);
+  if (inst) openLiveModal(inst);
+});
+
+// Keep exact active tab / modal on Alt+Tab (only refresh stream heartbeat when returning)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.code) {
+    syncViewerMode();
+  }
+});
+
+function renderStatusBadge(status) {
+  sessionStatusBadge.replaceChildren();
+  const dot = document.createElement('span');
+  const text = document.createElement('span');
+  if (status === 'RUNNING') {
+    sessionStatusBadge.className = 'badge badge-running';
+    dot.className = 'status-dot status-dot-online';
+    text.textContent = 'Active';
+  } else if (status === 'PAUSED') {
+    sessionStatusBadge.className = 'badge badge-paused';
+    dot.className = 'status-dot status-dot-warn';
+    text.textContent = 'Paused';
+  } else {
+    sessionStatusBadge.className = 'badge badge-completed';
+    dot.className = 'status-dot status-dot-off';
+    text.textContent = 'Ended';
+  }
+  dot.setAttribute('aria-hidden', 'true');
+  sessionStatusBadge.append(dot, text);
+}
+
+function renderTabs() {
+  if (!state.group) return;
+  const instances = orderedInstances(state.group.instances || []);
+  if (state.activeTab !== 'overview' && !instances.some((i) => i.id === state.activeTab)) {
+    state.activeTab = 'overview';
+  }
+  accountTabsEl.replaceChildren();
+
+  const overviewTab = document.createElement('button');
+  overviewTab.type = 'button';
+  overviewTab.className = 'pill-tab';
+  overviewTab.setAttribute('role', 'tab');
+  overviewTab.setAttribute('aria-selected', String(state.activeTab === 'overview'));
+  overviewTab.append(createIcon('grid'), document.createTextNode('Overview'));
+  overviewTab.addEventListener('click', () => selectTab('overview'));
+  accountTabsEl.append(overviewTab);
+
+  for (const inst of instances) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'pill-tab';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(state.activeTab === inst.id));
+
+    const dot = document.createElement('span');
+    dot.setAttribute('aria-hidden', 'true');
+    dot.className = inst.privacyMode
+      ? 'status-dot status-dot-warn'
+      : inst.isOnline
+        ? 'status-dot status-dot-online'
+        : 'status-dot status-dot-off';
+
+    tab.append(dot, document.createTextNode(inst.label));
+    tab.addEventListener('click', () => selectTab(inst.id));
+    accountTabsEl.append(tab);
+  }
+}
+
+function renderActiveViewMode() {
+  if (!state.group) return;
+  const instances = state.group.instances || [];
+  const isOverview = state.activeTab === 'overview';
+  accountsGrid.classList.toggle('hidden', !isOverview || instances.length === 0);
+  focusView.classList.toggle('hidden', isOverview);
+
+  if (isOverview) {
+    stopImgStream(focusFrameImg);
+    const useMjpeg = useDirectMjpegForGrid();
+    for (const inst of instances) {
+      const ref = state.cardRefs.get(inst.id);
+      if (!ref) continue;
+      if (state.group.status !== 'COMPLETED' && !inst.privacyMode && inst.isOnline) {
+        if (useMjpeg) {
+          startImgStream(ref.img, ref.placeholder, inst.id, `card:${inst.id}`);
+        } else {
+          stopImgStream(ref.img);
+          const url = `/api/client/frame/${encodeURIComponent(inst.id)}?code=${encodeURIComponent(state.code)}&t=${inst.lastFrameAt || Date.now()}`;
+          preloadAndSwap(`card:${inst.id}`, ref.img, ref.placeholder, url);
+        }
+      } else {
+        stopImgStream(ref.img);
+      }
+    }
+    return;
+  }
+
+  // Focused Single-Account View
+  stopAllGridStreams();
+  const inst = instances.find((i) => i.id === state.activeTab);
+  if (!inst) return;
+  focusAccountTitle.textContent = inst.label;
+
+  if (state.group.status === 'COMPLETED') {
+    stopImgStream(focusFrameImg);
+    focusDot.className = 'status-dot status-dot-off';
+    focusFrameImg.classList.add('hidden');
+    focusPlaceholder.classList.remove('hidden');
+    focusPlaceholder.replaceChildren(
+      Object.assign(document.createElement('strong'), { textContent: 'Session Completed' }),
+      Object.assign(document.createElement('span'), { textContent: 'Contact your pilot to extend your timer.' })
+    );
+    focusMetaText.textContent = 'Session ended';
+    focusFullscreenBtn.disabled = true;
+  } else if (inst.privacyMode) {
+    stopImgStream(focusFrameImg);
+    focusDot.className = 'status-dot status-dot-warn';
+    focusFrameImg.classList.add('hidden');
+    focusPlaceholder.classList.remove('hidden');
+    focusPlaceholder.replaceChildren(
+      Object.assign(document.createElement('strong'), { textContent: 'Screen Masked' }),
+      Object.assign(document.createElement('span'), { textContent: 'Pilot is relogging or updating settings.' })
+    );
+    focusMetaText.textContent = 'Privacy Shield active';
+    focusFullscreenBtn.disabled = true;
+  } else if (!inst.isOnline) {
+    stopImgStream(focusFrameImg);
+    focusDot.className = 'status-dot status-dot-off';
+    focusFrameImg.classList.add('hidden');
+    focusPlaceholder.classList.remove('hidden');
+    focusPlaceholder.replaceChildren(
+      Object.assign(document.createElement('strong'), { textContent: 'Window Offline' }),
+      Object.assign(document.createElement('span'), { textContent: 'Waiting for game window to reconnect…' })
+    );
+    focusMetaText.textContent = 'Offline';
+    focusFullscreenBtn.disabled = true;
+  } else {
+    focusDot.className = 'status-dot status-dot-live';
+    focusFullscreenBtn.disabled = false;
+    startImgStream(focusFrameImg, focusPlaceholder, inst.id, `focus:${inst.id}`);
+  }
+}
+
+function renderDashboard(group) {
+  state.group = group;
+  state.syncRemainingSec = group.remainingSec;
+  state.syncAtMs = Date.now();
+
+  entryView.classList.add('hidden');
+  dashboardView.classList.remove('hidden');
+
+  const instances = orderedInstances(group.instances || []);
+  const onlineCount = instances.filter((i) => i.isOnline).length;
+  sessionHeading.textContent =
+    instances.length === 1
+      ? `${onlineCount} account playing`
+      : `${onlineCount} of ${instances.length} accounts playing`;
+
+  codeDisplay.textContent = group.code;
+  renderStatusBadge(group.status);
+  updateSubtitleText();
+
+  if (group.notes) {
+    sessionNotes.textContent = group.notes;
+    sessionNotes.classList.remove('hidden');
+  } else {
+    sessionNotes.classList.add('hidden');
+  }
+
+  groupPrivacyBanner.classList.toggle('hidden', !group.privacyMode);
+  emptyAccountsMsg.classList.toggle('hidden', instances.length > 0);
+
+  if (state.modalInstanceId && liveDialog.open) {
+    const active = instances.find((i) => i.id === state.modalInstanceId);
+    if (!active || active.privacyMode || group.status === 'COMPLETED') {
+      liveDialog.close();
+      showToast(active?.privacyMode ? 'Live view paused: Privacy Shield activated.' : 'Live view ended.');
+    }
+  }
+
+  const activeIds = new Set(instances.map((i) => i.id));
+  for (const [id, ref] of state.cardRefs.entries()) {
+    if (!activeIds.has(id)) {
+      stopImgStream(ref.img);
+      ref.article.remove();
+      state.cardRefs.delete(id);
+    }
+  }
+
+  for (const inst of instances) {
+    let ref = state.cardRefs.get(inst.id);
+    if (!ref) {
+      const article = document.createElement('article');
+      article.className = 'account-card-wrap';
+      article.dataset.instanceId = inst.id;
+      const savedW = state.cardWidths[inst.id] || DEFAULT_CARD_WIDTH;
+      article.style.setProperty('--this-card-w', `${savedW}px`);
+
+      const stage = document.createElement('div');
+      stage.className = 'frame-stage';
+      const img = document.createElement('img');
+      img.className = 'frame-img hidden';
+      img.width = 1280;
+      img.height = 720;
+      img.loading = 'eager';
+
+      const stageBadge = document.createElement('span');
+      stageBadge.className = 'frame-stage-badge badge';
+
+      const placeholder = document.createElement('div');
+      placeholder.className = 'frame-placeholder';
+      stage.append(img, stageBadge, placeholder);
+
+      const foot = document.createElement('div');
+      foot.className = 'card-foot';
+
+      const gripBtn = document.createElement('button');
+      gripBtn.type = 'button';
+      gripBtn.className = 'drag-move-btn';
+      gripBtn.setAttribute('aria-label', `Drag to reorder ${inst.label}`);
+      gripBtn.append(createIcon('grip'));
+
+      const titleBlock = document.createElement('div');
+      titleBlock.className = 'card-title-block';
+      const titleRow = document.createElement('div');
+      titleRow.className = 'card-title-row';
+      const dot = document.createElement('span');
+      dot.setAttribute('aria-hidden', 'true');
+      const title = document.createElement('h2');
+      titleRow.append(dot, title);
+      const meta = document.createElement('span');
+      meta.className = 'frame-meta';
+      titleBlock.append(titleRow, meta);
+
+      const leftCluster = document.createElement('div');
+      leftCluster.className = 'card-left-cluster';
+      leftCluster.append(gripBtn, titleBlock);
+
+      const liveBtn = document.createElement('button');
+      liveBtn.type = 'button';
+      liveBtn.className = 'btn btn-sm btn-primary';
+      const liveText = document.createElement('span');
+      liveText.className = 'card-live-label';
+      liveText.textContent = 'Watch Live';
+      liveBtn.append(createIcon('play'), liveText);
+      liveBtn.setAttribute('aria-label', `Watch ${inst.label} live`);
+
+      foot.append(leftCluster, liveBtn);
+
+      const resizeHandle = document.createElement('button');
+      resizeHandle.type = 'button';
+      resizeHandle.className = 'resize-handle';
+      resizeHandle.setAttribute('aria-label', `Drag to resize ${inst.label}. Double-click to reset.`);
+      const resizeTooltip = document.createElement('span');
+      resizeTooltip.className = 'resize-tooltip';
+      resizeTooltip.textContent = 'Drag to resize. Double-click to reset.';
+      resizeHandle.append(createIcon('resize'), resizeTooltip);
+      attachCornerResize(resizeHandle, article, resizeTooltip, inst.id);
+      attachCardDragReorder(article, gripBtn, inst.id);
+
+      article.append(stage, foot, resizeHandle);
+      accountsGrid.append(article);
+
+      ref = { article, stage, img, stageBadge, placeholder, dot, title, meta, liveBtn, lastFrameAt: null };
+      state.cardRefs.set(inst.id, ref);
+    }
+
+    ref.title.textContent = inst.label;
+    ref.img.alt = `Live feed of piloted account ${inst.label}`;
+    ref.liveBtn.setAttribute('aria-label', `Watch ${inst.label} live`);
+
+    if (ref.clickHandler) ref.liveBtn.removeEventListener('click', ref.clickHandler);
+    if (ref.stageClickHandler) ref.stage.removeEventListener('click', ref.stageClickHandler);
+
+    ref.clickHandler = () => openLiveModal(inst);
+    ref.stageClickHandler = () => {
+      if (!ref.liveBtn.disabled) selectTab(inst.id);
+    };
+    ref.liveBtn.addEventListener('click', ref.clickHandler);
+    ref.stage.addEventListener('click', ref.stageClickHandler);
+
+    if (group.status === 'COMPLETED') {
+      stopImgStream(ref.img);
+      ref.dot.className = 'status-dot status-dot-off';
+      ref.stageBadge.className = 'frame-stage-badge badge badge-completed';
+      ref.stageBadge.textContent = 'Ended';
+      ref.img.classList.add('hidden');
+      ref.placeholder.classList.remove('hidden');
+      ref.placeholder.replaceChildren(
+        Object.assign(document.createElement('strong'), { textContent: 'Session Completed' }),
+        Object.assign(document.createElement('span'), { textContent: 'Contact your pilot to extend your timer.' })
+      );
+      ref.liveBtn.disabled = true;
+      ref.meta.textContent = 'Session finished';
+    } else if (inst.privacyMode) {
+      stopImgStream(ref.img);
+      ref.dot.className = 'status-dot status-dot-warn';
+      ref.stageBadge.className = 'frame-stage-badge badge badge-shield';
+      ref.stageBadge.textContent = 'Privacy Shield';
+      ref.img.classList.add('hidden');
+      ref.placeholder.classList.remove('hidden');
+      ref.placeholder.replaceChildren(
+        Object.assign(document.createElement('strong'), { textContent: 'Screen Masked' }),
+        Object.assign(document.createElement('span'), { textContent: 'Pilot is relogging or adjusting settings.' })
+      );
+      ref.liveBtn.disabled = true;
+      ref.meta.textContent = 'Protected view';
+      ref.lastFrameAt = null;
+    } else if (!inst.isOnline) {
+      stopImgStream(ref.img);
+      ref.dot.className = 'status-dot status-dot-off';
+      ref.stageBadge.className = 'frame-stage-badge badge badge-offline';
+      ref.stageBadge.textContent = 'Offline';
+      ref.img.classList.add('hidden');
+      ref.placeholder.classList.remove('hidden');
+      ref.placeholder.replaceChildren(
+        Object.assign(document.createElement('strong'), { textContent: 'Window Offline' }),
+        Object.assign(document.createElement('span'), { textContent: 'Auto-reconnecting when Roblox reopens…' })
+      );
+      ref.liveBtn.disabled = true;
+      ref.meta.textContent = 'Reconnecting…';
+    } else {
+      ref.dot.className = 'status-dot status-dot-online';
+      ref.stageBadge.className = 'frame-stage-badge badge badge-running';
+      ref.stageBadge.textContent = 'Online';
+      ref.liveBtn.disabled = false;
+    }
+  }
+
+  renderTabs();
+  renderActiveViewMode();
+  updateClockUi();
+}
+
+function disconnectSession() {
+  clearInterval(state.liveKeepaliveTimer);
+  state.liveKeepaliveTimer = null;
+  stopAllGridStreams();
+  stopImgStream(focusFrameImg);
+  stopImgStream(liveFrameImg);
+  state.modalInstanceId = null;
+  state.activeTab = 'overview';
+  if (state.eventSource) {
+    state.eventSource.close();
+    state.eventSource = null;
+  }
+  state.code = '';
+  state.group = null;
+  state.cardRefs.clear();
+  state.frameFetchState.clear();
+  state.measuredFpsByInst.clear();
+  measuredFpsPill.textContent = '-- fps';
+  accountsGrid.replaceChildren();
+  accountTabsEl.replaceChildren();
+  dashboardView.classList.add('hidden');
+  entryView.classList.remove('hidden');
+  connectionState.textContent = 'Ready';
+  history.replaceState(null, '', '/');
+  connectPublicShowcaseSse();
+  codeInput.focus();
+}
+
+function connectSse(code) {
+  closePublicShowcaseSse();
+  if (state.eventSource) state.eventSource.close();
+  const url = `/api/client/events?code=${encodeURIComponent(code)}&viewerId=${encodeURIComponent(state.viewerId)}`;
+  const es = new EventSource(url);
+  state.eventSource = es;
+  connectionState.textContent = 'Connected · Live Sync';
+
+  es.addEventListener('connected', () => {
+    syncViewerMode();
+  });
+
+  es.addEventListener('showcase', (ev) => {
+    renderPublicShowcase(JSON.parse(ev.data));
+  });
+
+  es.addEventListener('group_update', (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.deleted) {
+      showToast('This pilot session was removed by the admin.');
+      disconnectSession();
+      return;
+    }
+    renderDashboard(data);
+  });
+
+  es.addEventListener('frame_updated', (ev) => {
+    const data = JSON.parse(ev.data);
+    refreshInstanceFrame(data.instanceId, data.updatedAt, data.measuredFps);
+  });
+
+  es.addEventListener('mode_downgraded', () => {
+    // Do NOT kick user off their tab; gently inform them
+    showToast('Live focus stepped down after idle period.');
+  });
+
+  es.addEventListener('code_revoked', () => {
+    showToast('Access code was rotated by your pilot. Enter the new code.');
+    disconnectSession();
+  });
+
+  es.onerror = () => {
+    connectionState.textContent = 'Reconnecting…';
+  };
+}
+
+async function openByCode(rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  setServerError('');
+  lookupBtn.disabled = true;
+  try {
+    const res = await fetch('/api/client/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setServerError(data.error || 'Could not load session.');
+      return;
+    }
+    state.code = data.code;
+    state.customOrder = loadSavedOrder(data.code);
+    history.replaceState(null, '', `/v/${encodeURIComponent(data.code)}`);
+    renderDashboard(data);
+    connectSse(data.code);
+  } catch {
+    setServerError('Cannot reach Clover Hub Pilot server. Make sure server.mjs is running.');
+  } finally {
+    lookupBtn.disabled = false;
+  }
+}
+
+codeForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  codeInput.value = codeInput.value.trim().toUpperCase();
+  if (!codeForm.checkValidity()) {
+    codeInput.reportValidity();
+    return;
+  }
+  openByCode(codeInput.value);
+});
+
+leaveCodeBtn.addEventListener('click', disconnectSession);
+
+const pathMatch = location.pathname.match(/^\/v\/([^/]+)/i);
+const queryCode = new URLSearchParams(location.search).get('code');
+const initialCode = pathMatch ? decodeURIComponent(pathMatch[1]) : queryCode;
+if (initialCode) {
+  codeInput.value = initialCode.toUpperCase();
+  openByCode(initialCode);
+}

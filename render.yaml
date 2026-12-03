@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: clover-hub-pilot
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: AGENT_TOKEN
+        generateValue: true

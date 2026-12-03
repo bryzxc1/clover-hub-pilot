@@ -1,0 +1,1464 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
+
+export function generateAccessCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return `PLT-${out.slice(0, 4)}-${out.slice(4, 8)}`;
+}
+
+export function computeRemainingSec(group, nowMs = Date.now()) {
+  if (!group) return 0;
+  if (group.status === 'COMPLETED') return 0;
+  if (group.status === 'PAUSED') return Math.max(0, Math.floor(group.remaining_sec));
+  if (group.status === 'RUNNING' && group.last_resumed_at) {
+    const elapsed = Math.max(0, Math.floor((nowMs - group.last_resumed_at) / 1000));
+    return Math.max(0, Math.floor(group.remaining_sec) - elapsed);
+  }
+  return Math.max(0, Math.floor(group.remaining_sec));
+}
+
+export function effectiveStatus(group, nowMs = Date.now()) {
+  if (!group) return 'COMPLETED';
+  if (group.status === 'RUNNING' && computeRemainingSec(group, nowMs) <= 0) {
+    return 'COMPLETED';
+  }
+  return group.status;
+}
+
+function loadOrCreateSecrets(dataDir) {
+  // In hosted production, prefer explicit env vars and never write them to disk
+  if (process.env.ADMIN_TOKEN && process.env.AGENT_TOKEN) {
+    return {
+      adminToken: process.env.ADMIN_TOKEN.trim(),
+      agentToken: process.env.AGENT_TOKEN.trim(),
+    };
+  }
+  fs.mkdirSync(dataDir, { recursive: true });
+  const envPath = path.join(dataDir, 'local-secrets.json');
+  let saved = {};
+  if (fs.existsSync(envPath)) {
+    try {
+      saved = JSON.parse(fs.readFileSync(envPath, 'utf8'));
+    } catch {
+      saved = {};
+    }
+  }
+  const adminToken = (process.env.ADMIN_TOKEN || saved.adminToken || `adm_${crypto.randomBytes(16).toString('hex')}`).trim();
+  const agentToken = (process.env.AGENT_TOKEN || saved.agentToken || `agt_${crypto.randomBytes(16).toString('hex')}`).trim();
+  if (!saved.adminToken || !saved.agentToken) {
+    fs.writeFileSync(envPath, JSON.stringify({ adminToken, agentToken }, null, 2), 'utf8');
+  }
+  return { adminToken, agentToken };
+}
+
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ''));
+  const bufB = Buffer.from(String(b || ''));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+};
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy':
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+};
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  for (const part of String(cookieHeader).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+export function createPilotServer(options = {}) {
+  const dataDir = options.dataDir || DATA_DIR;
+  fs.mkdirSync(dataDir, { recursive: true });
+  const secrets = {
+    adminToken: options.adminToken || loadOrCreateSecrets(dataDir).adminToken,
+    agentToken: options.agentToken || loadOrCreateSecrets(dataDir).agentToken,
+  };
+
+  const dbPath = options.dbPath || path.join(dataDir, 'pilothub.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS groups (
+      id TEXT PRIMARY KEY,
+      code TEXT UNIQUE NOT NULL,
+      client_name TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'RUNNING',
+      duration_sec INTEGER NOT NULL,
+      remaining_sec INTEGER NOT NULL,
+      last_resumed_at INTEGER,
+      privacy_mode INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS instances (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT,
+      account_key TEXT,
+      account_username TEXT,
+      hwnd INTEGER,
+      pid INTEGER,
+      process_name TEXT NOT NULL,
+      window_title TEXT NOT NULL,
+      label TEXT NOT NULL,
+      group_id TEXT REFERENCES groups(id) ON DELETE SET NULL,
+      privacy_mode INTEGER NOT NULL DEFAULT 0,
+      is_online INTEGER NOT NULL DEFAULT 1,
+      last_seen_at INTEGER NOT NULL,
+      last_frame_at INTEGER,
+      frame_mime TEXT,
+      frame_width INTEGER,
+      frame_height INTEGER
+    );
+  `);
+
+  // Non-destructive migration for existing local SQLite databases
+  for (const alter of [
+    'ALTER TABLE instances ADD COLUMN agent_id TEXT',
+    'ALTER TABLE instances ADD COLUMN account_key TEXT',
+    'ALTER TABLE instances ADD COLUMN account_username TEXT',
+  ]) {
+    try {
+      db.exec(alter);
+    } catch {
+      // column already exists
+    }
+  }
+  db.exec('UPDATE instances SET agent_id = id WHERE agent_id IS NULL');
+
+  const INVALID_WINDOW_PATTERNS = [
+    'windowsterminal.exe',
+    'cmd.exe',
+    'powershell.exe',
+    'pwsh.exe',
+    'roblox account manager',
+    'evanovarram',
+    'glasspanelform',
+    'chrome.exe',
+    'msedge.exe',
+    'brave.exe',
+    'firefox.exe',
+    'code.exe',
+  ];
+
+  function purgeInvalidAndStaleInstances() {
+    const all = db.prepare('SELECT id, process_name, window_title, group_id, is_online FROM instances').all();
+    const delStmt = db.prepare('DELETE FROM instances WHERE id = ?');
+    let removed = 0;
+    for (const row of all) {
+      const hay = `${row.process_name || ''} ${row.window_title || ''}`.toLowerCase();
+      const isIgnored = INVALID_WINDOW_PATTERNS.some((p) => hay.includes(p));
+      const isStaleUnlinked = !row.is_online && !row.group_id;
+      if (isIgnored || isStaleUnlinked) {
+        delStmt.run(row.id);
+        frames.delete(row.id);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  // Purge any leftover invalid/ignored windows (Command Prompt, RAM, GlassPanelForm, unlinked offline) on startup
+  const startupFramesGuard = true;
+
+  // In-memory state for transient high-frequency data (frames, viewer presence, SSE clients, rate limits)
+  // ponytail: in-memory frame + presence maps keep SQLite zero-write for frames; ceiling is single-node server (~50 viewers). Upgrade to Redis + WebRTC SFU when scaling multi-node.
+  const frames = new Map(); // canonicalInstanceId -> { buf: Buffer, mime: string, updatedAt: number, width: number, height: number }
+  const mjpegStreams = new Map(); // canonicalInstanceId -> Set<{ res, groupId }>
+  const frameRates = new Map(); // canonicalInstanceId -> number[] (timestamps in last 1000ms)
+  const viewers = new Map(); // viewerId -> { id, code, groupId, tier: 1|2, fps: number, liveInstanceId: string|null, res, lastActiveAt }
+  const adminStreams = new Set(); // Set<http.ServerResponse>
+  const agentStreams = new Set(); // Set<http.ServerResponse>
+  const publicStreams = new Set(); // Set<http.ServerResponse> for instant header counter & 6x6 showcase updates
+  const rateLimits = new Map(); // key -> { count, resetAt }
+  let agentLastHeartbeatAt = 0;
+
+  if (startupFramesGuard) purgeInvalidAndStaleInstances();
+
+  const LIVE_IDLE_TIMEOUT_MS = options.liveIdleTimeoutMs ?? 90_000;
+  const AGENT_OFFLINE_TIMEOUT_MS = options.agentOfflineTimeoutMs ?? 25_000;
+  const RATE_LIMIT_MAX = options.rateLimitMax ?? 25;
+  const RATE_LIMIT_WINDOW_MS = options.rateLimitWindowMs ?? 60_000;
+  const ADMIN_AUTH_MAX = options.adminAuthMax ?? 10;
+  const ADMIN_AUTH_WINDOW_MS = options.adminAuthWindowMs ?? 300_000;
+  const MAX_VIEWERS_PER_GROUP = options.maxViewersPerGroup ?? 10;
+  const MAX_VIEWERS_GLOBAL = options.maxViewersGlobal ?? 120;
+  const TRUST_PROXY = options.trustProxy ?? process.env.TRUST_PROXY === '1';
+  const startedAtMs = Date.now();
+
+  const adminCookieDigest = crypto.createHash('sha256').update(`clover-admin:${secrets.adminToken}`).digest('hex');
+
+  function getClientIp(req) {
+    if (TRUST_PROXY && req.headers['x-forwarded-for']) {
+      return String(req.headers['x-forwarded-for']).split(',')[0].trim() || 'unknown';
+    }
+    return String(req.socket?.remoteAddress || 'unknown');
+  }
+
+  function checkRateLimit(bucket, ip, maxCount = RATE_LIMIT_MAX, windowMs = RATE_LIMIT_WINDOW_MS) {
+    const now = Date.now();
+    const key = `${bucket}:${ip}`;
+    const entry = rateLimits.get(key);
+    if (!entry || now >= entry.resetAt) {
+      rateLimits.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (entry.count >= maxCount) return false;
+    entry.count += 1;
+    return true;
+  }
+
+  function getGroupById(id) {
+    return db.prepare('SELECT * FROM groups WHERE id = ?').get(id);
+  }
+
+  function getGroupByCode(code) {
+    const normalized = String(code || '').trim().toUpperCase();
+    if (!normalized) return null;
+    return db.prepare('SELECT * FROM groups WHERE code = ?').get(normalized);
+  }
+
+  function listInstancesForGroup(groupId) {
+    return db.prepare('SELECT * FROM instances WHERE group_id = ? ORDER BY is_online DESC, label ASC').all(groupId);
+  }
+
+  function listAllInstances() {
+    return db.prepare('SELECT * FROM instances ORDER BY is_online DESC, label ASC').all();
+  }
+
+  function listAllGroups() {
+    return db.prepare('SELECT * FROM groups ORDER BY created_at DESC').all();
+  }
+
+  function formatGroupForClient(group, nowMs = Date.now()) {
+    const status = effectiveStatus(group, nowMs);
+    const remainingSec = computeRemainingSec(group, nowMs);
+    const groupMasked = Boolean(group.privacy_mode);
+    const instances = listInstancesForGroup(group.id).map((inst) => {
+      const masked = groupMasked || Boolean(inst.privacy_mode);
+      const frameMeta = frames.get(inst.id);
+      return {
+        id: inst.id,
+        label: inst.label,
+        isOnline: Boolean(inst.is_online),
+        privacyMode: masked,
+        hasFrame: !masked && Boolean(frameMeta),
+        lastFrameAt: masked ? null : (frameMeta?.updatedAt || inst.last_frame_at || null),
+        frameWidth: frameMeta?.width || inst.frame_width || 1280,
+        frameHeight: frameMeta?.height || inst.frame_height || 720,
+      };
+    });
+    return {
+      id: group.id,
+      code: group.code,
+      clientName: group.client_name,
+      notes: group.notes,
+      status,
+      durationSec: group.duration_sec,
+      remainingSec,
+      privacyMode: groupMasked,
+      serverNowMs: nowMs,
+      instances,
+    };
+  }
+
+  function computeDemandMap(nowMs = Date.now()) {
+    // Expire stale Tier 2 sessions back to Tier 1 so PC never stays hot on abandoned tabs
+    for (const v of viewers.values()) {
+      if (v.tier === 2 && nowMs - v.lastActiveAt > LIVE_IDLE_TIMEOUT_MS) {
+        v.tier = 1;
+        v.liveInstanceId = null;
+        sendSse(v.res, 'mode_downgraded', { reason: 'idle_timeout', tier: 1 });
+      }
+    }
+
+    const groupViewers = new Map(); // groupId -> { total, overviewFps, liveInstanceFps: Map<instId, fps> }
+    for (const v of viewers.values()) {
+      let info = groupViewers.get(v.groupId);
+      if (!info) {
+        info = { total: 0, overviewFps: 0, liveInstanceFps: new Map() };
+        groupViewers.set(v.groupId, info);
+      }
+      info.total += 1;
+      const reqFps = Number(v.fps) || 5;
+      if (v.tier === 2 && v.liveInstanceId) {
+        const liveFps = Math.min(120, Math.max(1, reqFps));
+        const prev = info.liveInstanceFps.get(v.liveInstanceId) || 0;
+        if (liveFps > prev) info.liveInstanceFps.set(v.liveInstanceId, liveFps);
+      } else {
+        // Overview grid honors up to 60 FPS (smooth multi-account viewing)
+        const gridFps = Math.min(60, Math.max(1, reqFps));
+        if (gridFps > info.overviewFps) info.overviewFps = gridFps;
+      }
+    }
+
+    const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
+    const demand = {};
+    for (const inst of listAllInstances()) {
+      const agentKey = inst.agent_id || inst.id;
+      if (!inst.is_online || !inst.group_id) {
+        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'unassigned_or_offline' };
+        continue;
+      }
+      const group = groupsById.get(inst.group_id);
+      if (!group || effectiveStatus(group, nowMs) === 'COMPLETED') {
+        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'completed' };
+        continue;
+      }
+      if (group.privacy_mode || inst.privacy_mode) {
+        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'privacy_mode' };
+        continue;
+      }
+      const gv = groupViewers.get(group.id);
+      if (!gv || gv.total === 0) {
+        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'no_viewers' };
+        continue;
+      }
+      if (gv.liveInstanceFps.has(inst.id)) {
+        const fps = gv.liveInstanceFps.get(inst.id);
+        const intervalMs = Math.max(8, Math.round(1000 / fps));
+        demand[agentKey] = {
+          tier: 2,
+          fps,
+          intervalMs,
+          maxWidth: fps >= 60 ? 960 : 1280,
+          quality: fps >= 30 ? 60 : fps >= 15 ? 68 : 74,
+          reason: 'active_live',
+        };
+      } else {
+        const fps = Math.max(1, gv.overviewFps);
+        const intervalMs = Math.max(16, Math.round(1000 / fps));
+        demand[agentKey] = {
+          tier: 1,
+          fps,
+          intervalMs,
+          maxWidth: fps >= 30 ? 720 : 960,
+          quality: fps >= 15 ? 60 : 70,
+          reason: 'overview',
+        };
+      }
+    }
+    return demand;
+  }
+
+  function buildAdminState(nowMs = Date.now()) {
+    const demand = computeDemandMap(nowMs);
+    const viewerSummary = new Map(); // groupId -> { count, liveCount }
+    for (const v of viewers.values()) {
+      const s = viewerSummary.get(v.groupId) || { count: 0, liveCount: 0 };
+      s.count += 1;
+      if (v.tier === 2) s.liveCount += 1;
+      viewerSummary.set(v.groupId, s);
+    }
+
+    const groups = listAllGroups().map((g) => {
+      const vs = viewerSummary.get(g.id) || { count: 0, liveCount: 0 };
+      return {
+        id: g.id,
+        code: g.code,
+        clientName: g.client_name,
+        notes: g.notes,
+        status: effectiveStatus(g, nowMs),
+        durationSec: g.duration_sec,
+        remainingSec: computeRemainingSec(g, nowMs),
+        privacyMode: Boolean(g.privacy_mode),
+        createdAt: g.created_at,
+        viewersOnline: vs.count,
+        liveViewers: vs.liveCount,
+      };
+    });
+
+    const instances = listAllInstances().map((inst) => {
+      const agentKey = inst.agent_id || inst.id;
+      return {
+        id: inst.id,
+        agentId: agentKey,
+        accountKey: inst.account_key || null,
+        accountUsername: inst.account_username || null,
+        hwnd: inst.hwnd,
+        pid: inst.pid,
+        processName: inst.process_name,
+        windowTitle: inst.window_title,
+        label: inst.label,
+        groupId: inst.group_id,
+        privacyMode: Boolean(inst.privacy_mode),
+        isOnline: Boolean(inst.is_online),
+        lastSeenAt: inst.last_seen_at,
+        lastFrameAt: frames.get(inst.id)?.updatedAt || inst.last_frame_at || null,
+        demandTier: demand[agentKey]?.tier ?? 0,
+      };
+    });
+
+    return {
+      serverNowMs: nowMs,
+      agentOnline: agentLastHeartbeatAt > 0 && nowMs - agentLastHeartbeatAt < 20_000,
+      agentLastHeartbeatAt: agentLastHeartbeatAt || null,
+      groups,
+      instances,
+    };
+  }
+
+  function sendSse(res, event, data) {
+    if (!res || res.writableEnded) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {
+      // client disconnected
+    }
+  }
+
+  function broadcastPublicShowcase() {
+    const data = buildPublicShowcase();
+    for (const res of publicStreams) {
+      sendSse(res, 'showcase', data);
+    }
+    // Also push live showcase stats over active client SSE streams so clients never need 2 SSE connections!
+    for (const v of viewers.values()) {
+      sendSse(v.res, 'showcase', data);
+    }
+  }
+
+  function broadcastAdminState() {
+    broadcastPublicShowcase();
+    if (adminStreams.size === 0) return;
+    const state = buildAdminState();
+    for (const res of adminStreams) {
+      sendSse(res, 'state', state);
+    }
+  }
+
+  function broadcastAgentDemand() {
+    if (agentStreams.size === 0) return;
+    const demand = computeDemandMap();
+    for (const res of agentStreams) {
+      sendSse(res, 'demand', { demand, serverNowMs: Date.now() });
+    }
+  }
+
+  function buildPublicShowcase(nowMs = Date.now()) {
+    const groups = listAllGroups();
+    const instances = listAllInstances();
+
+    let activeClients = 0;
+    for (const g of groups) {
+      if (effectiveStatus(g, nowMs) !== 'COMPLETED') activeClients += 1;
+    }
+
+    // Marketing 6x6 Showcase: shows ONLY the exact number of currently open game instances (up to 36), all marked Online!
+    const onlineInstances = instances.filter((i) => Boolean(i.is_online));
+    const maxSlots = 36;
+    const slots = onlineInstances.slice(0, maxSlots).map((_, idx) => ({
+      slot: idx + 1,
+      state: 'active',
+    }));
+
+    return {
+      serverNowMs: nowMs,
+      agentOnline: agentLastHeartbeatAt > 0 && nowMs - agentLastHeartbeatAt < 20_000,
+      activeClients,
+      totalClients: groups.length,
+      runningInstances: onlineInstances.length,
+      maxSlots,
+      slots,
+    };
+  }
+
+  function closeMjpegForGroup(groupId) {
+    for (const [instId, set] of mjpegStreams.entries()) {
+      for (const entry of set) {
+        if (entry.groupId === groupId) {
+          try {
+            entry.res.end();
+          } catch {
+            // ignore
+          }
+          set.delete(entry);
+        }
+      }
+      if (set.size === 0) mjpegStreams.delete(instId);
+    }
+  }
+
+  function closeMjpegForInstance(instanceId) {
+    const set = mjpegStreams.get(instanceId);
+    if (!set) return;
+    for (const entry of set) {
+      try {
+        entry.res.end();
+      } catch {
+        // ignore
+      }
+    }
+    mjpegStreams.delete(instanceId);
+  }
+
+  function writeMjpegFrame(res, frame) {
+    if (!res || res.writableEnded) return false;
+    try {
+      res.write(`--cloverframe\r\nContent-Type: ${frame.mime}\r\nContent-Length: ${frame.buf.length}\r\n\r\n`);
+      res.write(frame.buf);
+      res.write('\r\n');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function recordAndMeasureFps(instanceId, nowMs) {
+    let arr = frameRates.get(instanceId);
+    if (!arr) {
+      arr = [];
+      frameRates.set(instanceId, arr);
+    }
+    arr.push(nowMs);
+    const cutoff = nowMs - 1000;
+    while (arr.length > 0 && arr[0] < cutoff) arr.shift();
+    return arr.length;
+  }
+
+  function broadcastGroupUpdate(groupId) {
+    const group = getGroupById(groupId);
+    if (!group || group.privacy_mode || effectiveStatus(group) === 'COMPLETED') {
+      closeMjpegForGroup(groupId);
+    }
+    const payload = group ? formatGroupForClient(group) : { deleted: true };
+    for (const v of viewers.values()) {
+      if (v.groupId === groupId) {
+        sendSse(v.res, 'group_update', payload);
+      }
+    }
+    broadcastAgentDemand();
+    broadcastAdminState();
+  }
+
+  function broadcastFrameUpdate(instanceId, frame, measuredFps) {
+    const inst = db.prepare('SELECT group_id, privacy_mode FROM instances WHERE id = ?').get(instanceId);
+    if (!inst || !inst.group_id || inst.privacy_mode) return;
+    const group = getGroupById(inst.group_id);
+    if (!group || group.privacy_mode || effectiveStatus(group) === 'COMPLETED') return;
+
+    // Push directly into any live MJPEG <img> streams (zero per-frame HTTP overhead!)
+    const streams = mjpegStreams.get(instanceId);
+    if (streams && streams.size > 0) {
+      for (const entry of streams) {
+        if (!writeMjpegFrame(entry.res, frame)) {
+          streams.delete(entry);
+        }
+      }
+      if (streams.size === 0) mjpegStreams.delete(instanceId);
+    }
+
+    for (const v of viewers.values()) {
+      if (v.groupId === inst.group_id) {
+        sendSse(v.res, 'frame_updated', {
+          instanceId,
+          updatedAt: frame.updatedAt,
+          width: frame.width,
+          height: frame.height,
+          measuredFps,
+        });
+      }
+    }
+  }
+
+  function checkAgentOfflineCleanup(now = Date.now()) {
+    if (agentLastHeartbeatAt <= 0 || now - agentLastHeartbeatAt <= AGENT_OFFLINE_TIMEOUT_MS) return false;
+    const onlineRows = db.prepare('SELECT id, group_id FROM instances WHERE is_online = 1').all();
+    if (!onlineRows.length) return false;
+    const affected = new Set();
+    db.prepare('UPDATE instances SET is_online = 0 WHERE is_online = 1').run();
+    for (const row of onlineRows) {
+      closeMjpegForInstance(row.id);
+      if (row.group_id) affected.add(row.group_id);
+    }
+    purgeInvalidAndStaleInstances();
+    for (const gid of affected) broadcastGroupUpdate(gid);
+    broadcastAdminState();
+    return true;
+  }
+
+  // Periodic housekeeping: agent-disconnect offline sweep + auto-complete expired groups + idle Tier 2 + rate-limit sweep + SSE keepalive
+  const housekeepingTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [k, entry] of rateLimits.entries()) {
+      if (now >= entry.resetAt) rateLimits.delete(k);
+    }
+    const agentTimedOut = checkAgentOfflineCleanup(now);
+    let changed = agentTimedOut;
+    const runningGroups = db.prepare("SELECT * FROM groups WHERE status = 'RUNNING'").all();
+    for (const g of runningGroups) {
+      if (computeRemainingSec(g, now) <= 0) {
+        db.prepare("UPDATE groups SET status = 'COMPLETED', remaining_sec = 0, last_resumed_at = NULL WHERE id = ?").run(g.id);
+        broadcastGroupUpdate(g.id);
+        changed = true;
+      }
+    }
+    // Check idle live viewers
+    let demandChanged = false;
+    for (const v of viewers.values()) {
+      if (v.tier === 2 && now - v.lastActiveAt > LIVE_IDLE_TIMEOUT_MS) {
+        v.tier = 1;
+        v.liveInstanceId = null;
+        sendSse(v.res, 'mode_downgraded', { reason: 'idle_timeout', tier: 1 });
+        demandChanged = true;
+      }
+      sendSse(v.res, 'ping', { serverNowMs: now });
+    }
+    for (const res of adminStreams) sendSse(res, 'ping', { serverNowMs: now });
+    for (const res of agentStreams) sendSse(res, 'ping', { serverNowMs: now });
+    for (const res of publicStreams) sendSse(res, 'ping', { serverNowMs: now });
+    if (demandChanged) {
+      broadcastAgentDemand();
+      broadcastAdminState();
+    } else if (!changed && adminStreams.size > 0) {
+      // keep agentOnline fresh
+      if (agentLastHeartbeatAt > 0 && now - agentLastHeartbeatAt >= 20_000 && now - agentLastHeartbeatAt < 35_000) {
+        broadcastAdminState();
+      }
+    }
+  }, 10_000);
+  housekeepingTimer.unref();
+
+  function isHttpsRequest(req) {
+    if (!TRUST_PROXY) return false;
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    if (proto === 'https') return true;
+    const cfVisitor = String(req.headers['cf-visitor'] || '');
+    return cfVisitor.includes('"https"');
+  }
+
+  function securityHeadersFor(req) {
+    if (req && isHttpsRequest(req)) {
+      return {
+        ...SECURITY_HEADERS,
+        'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+      };
+    }
+    return SECURITY_HEADERS;
+  }
+
+  function sendJson(res, status, data, extraHeaders = {}, req = null) {
+    const body = JSON.stringify(data);
+    res.writeHead(status, {
+      ...securityHeadersFor(req),
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    });
+    res.end(body);
+  }
+
+  function readBody(req, maxBytes = 256 * 1024) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          reject(Object.assign(new Error('Payload too large'), { status: 413 }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+
+  async function readJson(req) {
+    const buf = await readBody(req, 256 * 1024);
+    if (!buf.length) return {};
+    try {
+      return JSON.parse(buf.toString('utf8'));
+    } catch {
+      throw Object.assign(new Error('Invalid JSON body'), { status: 400 });
+    }
+  }
+
+  function requireAdmin(req) {
+    const headerToken = req.headers['x-admin-token'];
+    if (headerToken && safeEqual(headerToken, secrets.adminToken)) return true;
+    const cookies = parseCookies(req.headers.cookie);
+    if (cookies.clover_admin && safeEqual(cookies.clover_admin, adminCookieDigest)) return true;
+    return false;
+  }
+
+  function requireAgent(req) {
+    const token = req.headers['x-agent-token'];
+    return safeEqual(token, secrets.agentToken);
+  }
+
+  function serveStatic(res, relPath, req = null) {
+    const safeRel = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+    const fullPath = path.join(PUBLIC_DIR, safeRel);
+    if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath)) {
+      sendJson(res, 404, { error: 'Not found' });
+      return;
+    }
+    const ext = path.extname(fullPath).toLowerCase();
+    const isMedia = ['.jpg', '.jpeg', '.png', '.webp', '.svg', '.ico'].includes(ext);
+    res.writeHead(200, {
+      ...securityHeadersFor(req),
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': isMedia ? 'public, max-age=86400' : 'no-cache',
+    });
+    fs.createReadStream(fullPath).pipe(res);
+  }
+
+  function openSse(res) {
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(': connected\n\n');
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      const pathname = url.pathname;
+      const method = req.method || 'GET';
+      const clientIp = getClientIp(req);
+
+      // Health check & Public Privacy-Safe 6x6 Showcase Stats
+      if (method === 'GET' && (pathname === '/api/health' || pathname === '/healthz')) {
+        const now = Date.now();
+        return sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            uptimeSec: Math.floor((now - startedAtMs) / 1000),
+            agentOnline: agentLastHeartbeatAt > 0 && now - agentLastHeartbeatAt < AGENT_OFFLINE_TIMEOUT_MS,
+            serverNowMs: now,
+          },
+          {},
+          req
+        );
+      }
+
+      if (method === 'GET' && pathname === '/api/public/showcase') {
+        return sendJson(res, 200, buildPublicShowcase());
+      }
+
+      if (method === 'GET' && pathname === '/api/public/events') {
+        openSse(res);
+        publicStreams.add(res);
+        sendSse(res, 'showcase', buildPublicShowcase());
+        req.on('close', () => publicStreams.delete(res));
+        return;
+      }
+
+      // ---------------- CLIENT API ----------------
+      if (method === 'POST' && pathname === '/api/client/lookup') {
+        if (!checkRateLimit('lookup', clientIp)) {
+          return sendJson(res, 429, { error: 'Too many code attempts. Please wait a minute and try again.' });
+        }
+        const body = await readJson(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        if (!/^[A-Z0-9-]{6,24}$/.test(code)) {
+          return sendJson(res, 400, { error: 'Enter a valid access code (example: PLT-XXXX-XXXX).' });
+        }
+        const group = getGroupByCode(code);
+        if (!group) {
+          return sendJson(res, 404, { error: 'Access code not found. Double-check the code from your pilot.' });
+        }
+        return sendJson(res, 200, formatGroupForClient(group));
+      }
+
+      if (method === 'GET' && pathname === '/api/client/events') {
+        const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) {
+          if (!checkRateLimit('lookup', clientIp)) return sendJson(res, 429, { error: 'Too many attempts' });
+          return sendJson(res, 404, { error: 'Access code not found' });
+        }
+        if (viewers.size >= MAX_VIEWERS_GLOBAL) {
+          return sendJson(res, 429, { error: 'Server viewer capacity reached. Try again shortly.' });
+        }
+        let groupCount = 0;
+        for (const v of viewers.values()) {
+          if (v.groupId === group.id) groupCount += 1;
+        }
+        if (groupCount >= MAX_VIEWERS_PER_GROUP) {
+          return sendJson(res, 429, { error: 'Too many open tabs on this access code. Close an existing tab first.' });
+        }
+
+        const viewerId = url.searchParams.get('viewerId') || crypto.randomUUID();
+        openSse(res);
+        const viewer = {
+          id: viewerId,
+          code: group.code,
+          groupId: group.id,
+          tier: 1,
+          fps: 5,
+          liveInstanceId: null,
+          res,
+          lastActiveAt: Date.now(),
+        };
+        viewers.set(viewerId, viewer);
+        sendSse(res, 'connected', { viewerId, tier: 1 });
+        sendSse(res, 'group_update', formatGroupForClient(group));
+        sendSse(res, 'showcase', buildPublicShowcase());
+        broadcastAgentDemand();
+        broadcastAdminState();
+
+        req.on('close', () => {
+          viewers.delete(viewerId);
+          broadcastAgentDemand();
+          broadcastAdminState();
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/client/mode') {
+        const body = await readJson(req);
+        const viewer = viewers.get(String(body.viewerId || ''));
+        if (!viewer || !safeEqual(viewer.code, String(body.code || '').trim().toUpperCase())) {
+          return sendJson(res, 404, { error: 'Active viewer session not found' });
+        }
+        const mode = body.mode === 'live' ? 'live' : 'overview';
+        const rawFps = Number(body.fps);
+        if (Number.isFinite(rawFps) && rawFps >= 1) {
+          viewer.fps = Math.min(120, Math.max(1, Math.round(rawFps)));
+        }
+        viewer.lastActiveAt = Date.now();
+        if (mode === 'live') {
+          const instanceId = String(body.instanceId || '');
+          const inst = db.prepare('SELECT id, group_id FROM instances WHERE id = ?').get(instanceId);
+          if (!inst || inst.group_id !== viewer.groupId) {
+            return sendJson(res, 404, { error: 'Account instance not found in your group' });
+          }
+          viewer.tier = 2;
+          viewer.liveInstanceId = instanceId;
+          if (!viewer.fps) viewer.fps = 15;
+        } else {
+          viewer.tier = 1;
+          viewer.liveInstanceId = null;
+        }
+        broadcastAgentDemand();
+        broadcastAdminState();
+        return sendJson(res, 200, { ok: true, tier: viewer.tier, fps: viewer.fps, liveInstanceId: viewer.liveInstanceId });
+      }
+
+      if (method === 'GET' && pathname.startsWith('/api/client/stream/')) {
+        const instanceId = decodeURIComponent(pathname.slice('/api/client/stream/'.length));
+        const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Access code not found' });
+        const inst = db.prepare('SELECT * FROM instances WHERE id = ? AND group_id = ?').get(instanceId, group.id);
+        if (!inst) return sendJson(res, 404, { error: 'Account not found' });
+        if (effectiveStatus(group) === 'COMPLETED') {
+          return sendJson(res, 410, { error: 'Pilot session completed' });
+        }
+        if (group.privacy_mode || inst.privacy_mode) {
+          return sendJson(res, 423, { error: 'Privacy shield active' });
+        }
+
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'multipart/x-mixed-replace; boundary=cloverframe',
+          'Cache-Control': 'no-store, no-cache',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+
+        let set = mjpegStreams.get(instanceId);
+        if (!set) {
+          set = new Set();
+          mjpegStreams.set(instanceId, set);
+        }
+        const entry = { res, groupId: group.id };
+        set.add(entry);
+
+        const existing = frames.get(instanceId);
+        if (existing) writeMjpegFrame(res, existing);
+
+        req.on('close', () => {
+          set.delete(entry);
+          if (set.size === 0) mjpegStreams.delete(instanceId);
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname.startsWith('/api/client/frame/')) {
+        const instanceId = decodeURIComponent(pathname.slice('/api/client/frame/'.length));
+        const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Access code not found' });
+        const inst = db.prepare('SELECT * FROM instances WHERE id = ? AND group_id = ?').get(instanceId, group.id);
+        if (!inst) return sendJson(res, 404, { error: 'Account not found' });
+        if (effectiveStatus(group) === 'COMPLETED') {
+          return sendJson(res, 410, { error: 'Pilot session completed' });
+        }
+        if (group.privacy_mode || inst.privacy_mode) {
+          return sendJson(res, 423, { error: 'Privacy shield active' });
+        }
+        const frame = frames.get(instanceId);
+        if (!frame) return sendJson(res, 204, {});
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': frame.mime,
+          'Content-Length': frame.buf.length,
+          'Cache-Control': 'no-store',
+          'X-Frame-Timestamp': String(frame.updatedAt),
+        });
+        res.end(frame.buf);
+        return;
+      }
+
+      // ---------------- ADMIN API ----------------
+      if (method === 'POST' && pathname === '/api/admin/auth') {
+        if (!checkRateLimit('admin_auth', clientIp, ADMIN_AUTH_MAX, ADMIN_AUTH_WINDOW_MS)) {
+          return sendJson(res, 429, { error: 'Too many admin login attempts. Please wait 5 minutes.' });
+        }
+        const body = await readJson(req);
+        if (!safeEqual(body.token, secrets.adminToken)) {
+          return sendJson(res, 401, { error: 'Invalid admin token' });
+        }
+        const isHttps = isHttpsRequest(req);
+        const cookie = `clover_admin=${encodeURIComponent(adminCookieDigest)}; HttpOnly; SameSite=Strict; Path=/${isHttps ? '; Secure' : ''}`;
+        return sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie }, req);
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/logout') {
+        return sendJson(
+          res,
+          200,
+          { ok: true },
+          { 'Set-Cookie': 'clover_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' }
+        );
+      }
+
+      if (method === 'GET' && pathname === '/api/admin/session') {
+        return sendJson(res, 200, { authenticated: requireAdmin(req) });
+      }
+
+      if (pathname.startsWith('/api/admin/')) {
+        if (!requireAdmin(req)) {
+          return sendJson(res, 401, { error: 'Unauthorized admin request' });
+        }
+
+        if (method === 'GET' && pathname === '/api/admin/state') {
+          return sendJson(res, 200, buildAdminState());
+        }
+
+        if (method === 'GET' && pathname === '/api/admin/events') {
+          openSse(res);
+          adminStreams.add(res);
+          sendSse(res, 'state', buildAdminState());
+          req.on('close', () => adminStreams.delete(res));
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/admin/groups') {
+          const body = await readJson(req);
+          const clientName = String(body.clientName || '').trim();
+          const durationMinutes = Number(body.durationMinutes);
+          if (!clientName || clientName.length > 80) {
+            return sendJson(res, 400, { error: 'Client name is required (max 80 characters).' });
+          }
+          if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 43_200) {
+            return sendJson(res, 400, { error: 'Duration must be between 1 and 43,200 minutes.' });
+          }
+          const now = Date.now();
+          const id = crypto.randomUUID();
+          let code = generateAccessCode();
+          while (getGroupByCode(code)) code = generateAccessCode();
+          const durationSec = Math.round(durationMinutes * 60);
+          const startPaused = Boolean(body.startPaused);
+          const notes = String(body.notes || '').trim().slice(0, 300);
+
+          db.prepare(`
+            INSERT INTO groups (id, code, client_name, notes, status, duration_sec, remaining_sec, last_resumed_at, privacy_mode, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+          `).run(id, code, clientName, notes, startPaused ? 'PAUSED' : 'RUNNING', durationSec, durationSec, startPaused ? null : now, now);
+
+          if (Array.isArray(body.instanceIds) && body.instanceIds.length > 0) {
+            // Exclusive assignment lock: only assign unassigned windows (never steal from another client group!)
+            const assignStmt = db.prepare('UPDATE instances SET group_id = ? WHERE id = ? AND group_id IS NULL');
+            for (const instId of body.instanceIds) {
+              assignStmt.run(id, String(instId));
+            }
+          }
+          broadcastAgentDemand();
+          broadcastAdminState();
+          return sendJson(res, 201, { id, code, group: formatGroupForClient(getGroupById(id), now) });
+        }
+
+        const groupMatch = pathname.match(/^\/api\/admin\/groups\/([^/]+)$/);
+        if (groupMatch) {
+          const groupId = decodeURIComponent(groupMatch[1]);
+          const group = getGroupById(groupId);
+          if (!group) return sendJson(res, 404, { error: 'Client group not found' });
+
+          if (method === 'DELETE') {
+            db.prepare('DELETE FROM groups WHERE id = ?').run(groupId);
+            broadcastGroupUpdate(groupId);
+            return sendJson(res, 200, { ok: true });
+          }
+
+          if (method === 'PATCH') {
+            const body = await readJson(req);
+            const now = Date.now();
+            let status = effectiveStatus(group, now);
+            let remainingSec = computeRemainingSec(group, now);
+            let durationSec = group.duration_sec;
+            let lastResumedAt = group.last_resumed_at;
+            let clientName = group.client_name;
+            let notes = group.notes;
+            let privacyMode = group.privacy_mode;
+            let code = group.code;
+
+            if (typeof body.clientName === 'string' && body.clientName.trim()) {
+              clientName = body.clientName.trim().slice(0, 80);
+            }
+            if (typeof body.notes === 'string') {
+              notes = body.notes.trim().slice(0, 300);
+            }
+            if (typeof body.privacyMode === 'boolean') {
+              privacyMode = body.privacyMode ? 1 : 0;
+            }
+            if (typeof body.addMinutes === 'number' && Number.isFinite(body.addMinutes) && body.addMinutes !== 0) {
+              const deltaSec = Math.round(body.addMinutes * 60);
+              remainingSec = Math.max(0, remainingSec + deltaSec);
+              if (deltaSec > 0) durationSec += deltaSec;
+              if (remainingSec === 0) {
+                status = 'COMPLETED';
+                lastResumedAt = null;
+              } else if (status === 'RUNNING') {
+                lastResumedAt = now;
+              } else if (status === 'COMPLETED' && remainingSec > 0) {
+                // Auto-resume when pilot extends time on an ended session so client screens go live immediately
+                status = 'RUNNING';
+                lastResumedAt = now;
+              }
+            }
+            if (body.action === 'pause' && status === 'RUNNING') {
+              status = 'PAUSED';
+              lastResumedAt = null;
+            } else if (body.action === 'resume' && remainingSec > 0) {
+              status = 'RUNNING';
+              lastResumedAt = now;
+            } else if (body.action === 'complete') {
+              status = 'COMPLETED';
+              remainingSec = 0;
+              lastResumedAt = null;
+            } else if (body.action === 'regenerate_code') {
+              code = generateAccessCode();
+              while (getGroupByCode(code)) code = generateAccessCode();
+            }
+
+            db.prepare(`
+              UPDATE groups
+              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, privacy_mode = ?
+              WHERE id = ?
+            `).run(code, clientName, notes, status, durationSec, remainingSec, lastResumedAt, privacyMode, groupId);
+
+            if (Array.isArray(body.instanceIds)) {
+              const desired = new Set(body.instanceIds.map(String));
+              // Unassign any instance currently in this group that is no longer selected
+              const current = listInstancesForGroup(groupId);
+              for (const inst of current) {
+                if (!desired.has(inst.id)) {
+                  db.prepare('UPDATE instances SET group_id = NULL WHERE id = ?').run(inst.id);
+                  closeMjpegForInstance(inst.id);
+                }
+              }
+              // Exclusive lock: only assign unassigned instances (or ones already in this group) — NEVER steal another client's window!
+              const assignStmt = db.prepare('UPDATE instances SET group_id = ? WHERE id = ? AND (group_id IS NULL OR group_id = ?)');
+              for (const instId of desired) {
+                assignStmt.run(groupId, instId, groupId);
+              }
+              // Clean up any offline unlinked ghosts right away
+              purgeInvalidAndStaleInstances();
+            }
+
+            // If code changed, close old SSE viewers on old code
+            if (code !== group.code) {
+              for (const [vid, v] of viewers.entries()) {
+                if (v.groupId === groupId) {
+                  sendSse(v.res, 'code_revoked', { reason: 'regenerated' });
+                  v.res.end();
+                  viewers.delete(vid);
+                }
+              }
+            }
+
+            broadcastGroupUpdate(groupId);
+            return sendJson(res, 200, { ok: true, group: formatGroupForClient(getGroupById(groupId), now) });
+          }
+        }
+
+        const instMatch = pathname.match(/^\/api\/admin\/instances\/([^/]+)$/);
+        if (instMatch) {
+          const instId = decodeURIComponent(instMatch[1]);
+          const inst = db.prepare('SELECT * FROM instances WHERE id = ?').get(instId);
+          if (!inst) return sendJson(res, 404, { error: 'Instance not found' });
+
+          if (method === 'DELETE') {
+            const oldGroupId = inst.group_id;
+            db.prepare('DELETE FROM instances WHERE id = ?').run(instId);
+            frames.delete(instId);
+            if (oldGroupId) broadcastGroupUpdate(oldGroupId);
+            else {
+              broadcastAgentDemand();
+              broadcastAdminState();
+            }
+            return sendJson(res, 200, { ok: true });
+          }
+
+          if (method === 'PATCH') {
+            const body = await readJson(req);
+            const oldGroupId = inst.group_id;
+            const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : inst.label;
+            const privacyMode = typeof body.privacyMode === 'boolean' ? (body.privacyMode ? 1 : 0) : inst.privacy_mode;
+            let groupId = inst.group_id;
+            if (body.groupId === null || body.groupId === '') {
+              groupId = null;
+            } else if (typeof body.groupId === 'string') {
+              if (!getGroupById(body.groupId)) return sendJson(res, 400, { error: 'Target group not found' });
+              groupId = body.groupId;
+            }
+            db.prepare('UPDATE instances SET label = ?, group_id = ?, privacy_mode = ? WHERE id = ?').run(
+              label,
+              groupId,
+              privacyMode,
+              instId
+            );
+            if (privacyMode) closeMjpegForInstance(instId);
+            if (oldGroupId && oldGroupId !== groupId) broadcastGroupUpdate(oldGroupId);
+            if (groupId) broadcastGroupUpdate(groupId);
+            else {
+              broadcastAgentDemand();
+              broadcastAdminState();
+            }
+            return sendJson(res, 200, { ok: true });
+          }
+        }
+      }
+
+      // ---------------- AGENT API ----------------
+      if (pathname.startsWith('/api/agent/')) {
+        if (!requireAgent(req)) {
+          return sendJson(res, 401, { error: 'Unauthorized agent request' });
+        }
+
+        if (method === 'GET' && pathname === '/api/agent/events') {
+          openSse(res);
+          agentStreams.add(res);
+          sendSse(res, 'demand', { demand: computeDemandMap(), serverNowMs: Date.now() });
+          req.on('close', () => agentStreams.delete(res));
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/agent/demand') {
+          return sendJson(res, 200, { demand: computeDemandMap(), serverNowMs: Date.now() });
+        }
+
+        if (method === 'POST' && pathname === '/api/agent/heartbeat') {
+          const body = await readJson(req);
+          const list = Array.isArray(body.instances) ? body.instances : [];
+          const now = Date.now();
+          agentLastHeartbeatAt = now;
+
+          const seenCanonicalIds = new Set();
+          const affectedGroups = new Set();
+          const findByAgentIdStmt = db.prepare('SELECT * FROM instances WHERE agent_id = ? OR id = ?');
+          const findOfflineByAccountKeyStmt = db.prepare(
+            'SELECT * FROM instances WHERE account_key = ? AND is_online = 0 ORDER BY (group_id IS NOT NULL) DESC, last_seen_at DESC LIMIT 1'
+          );
+          const insertStmt = db.prepare(`
+            INSERT INTO instances (id, agent_id, account_key, account_username, hwnd, pid, process_name, window_title, label, group_id, privacy_mode, is_online, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 1, ?)
+          `);
+          const updateStmt = db.prepare(`
+            UPDATE instances
+            SET agent_id = ?,
+                account_key = COALESCE(?, account_key),
+                account_username = COALESCE(?, account_username),
+                hwnd = ?,
+                pid = ?,
+                process_name = ?,
+                window_title = ?,
+                label = CASE WHEN (? IS NOT NULL AND (label = 'Roblox' OR label = process_name)) THEN ? ELSE label END,
+                is_online = 1,
+                last_seen_at = ?
+            WHERE id = ?
+          `);
+
+          // Pass 1: Match windows that already belong to an existing row (same hwnd/agent_id)
+          const unmatched = [];
+          for (const item of list) {
+            const agentId = String(item.id || '').trim();
+            if (!agentId) continue;
+            const hwnd = Number.isFinite(Number(item.hwnd)) ? Number(item.hwnd) : null;
+            const pid = Number.isFinite(Number(item.pid)) ? Number(item.pid) : null;
+            const processName = String(item.processName || 'Unknown').slice(0, 80);
+            const windowTitle = String(item.windowTitle || 'Untitled Window').slice(0, 160);
+            const accountKey = item.accountKey ? String(item.accountKey).trim().slice(0, 80) : null;
+            const accountUsername = item.accountUsername ? String(item.accountUsername).trim().slice(0, 40) : null;
+
+            // Ignore invalid/terminal/manager windows server-side too
+            const hay = `${processName} ${windowTitle}`.toLowerCase();
+            if (INVALID_WINDOW_PATTERNS.some((p) => hay.includes(p))) continue;
+
+            const existing = findByAgentIdStmt.get(agentId, agentId);
+            if (existing) {
+              // SECURITY: If the same HWND somehow logged into a DIFFERENT Roblox account, detach it from old group!
+              if (existing.account_key && accountKey && existing.account_key !== accountKey && existing.group_id) {
+                const oldGid = existing.group_id;
+                db.prepare('UPDATE instances SET group_id = NULL, account_key = ?, account_username = ? WHERE id = ?').run(
+                  accountKey,
+                  accountUsername,
+                  existing.id
+                );
+                closeMjpegForInstance(existing.id);
+                affectedGroups.add(oldGid);
+              }
+              seenCanonicalIds.add(existing.id);
+              updateStmt.run(
+                agentId,
+                accountKey,
+                accountUsername,
+                hwnd,
+                pid,
+                processName,
+                windowTitle,
+                accountUsername,
+                accountUsername,
+                now,
+                existing.id
+              );
+              if ((!existing.is_online || (accountUsername && existing.label !== accountUsername)) && existing.group_id) {
+                affectedGroups.add(existing.group_id);
+              }
+            } else {
+              unmatched.push({ agentId, hwnd, pid, processName, windowTitle, accountKey, accountUsername, label: item.label });
+            }
+          }
+
+          // Mark missing online instances offline BEFORE Pass 2
+          const currentlyOnline = db.prepare('SELECT id, group_id FROM instances WHERE is_online = 1').all();
+          const offlineStmt = db.prepare('UPDATE instances SET is_online = 0 WHERE id = ?');
+          for (const row of currentlyOnline) {
+            if (!seenCanonicalIds.has(row.id)) {
+              offlineStmt.run(row.id);
+              if (row.group_id) affectedGroups.add(row.group_id);
+            }
+          }
+
+          // Pass 2: STRICT Auto-Rebind ONLY on EXACT account_key match (NEVER binds a different Roblox account like Xayahh into BRY!)
+          for (const item of unmatched) {
+            let rebound = null;
+            if (item.accountKey) {
+              const byKey = findOfflineByAccountKeyStmt.get(item.accountKey);
+              if (byKey && !seenCanonicalIds.has(byKey.id)) rebound = byKey;
+            }
+
+            if (rebound) {
+              seenCanonicalIds.add(rebound.id);
+              updateStmt.run(
+                item.agentId,
+                item.accountKey,
+                item.accountUsername,
+                item.hwnd,
+                item.pid,
+                item.processName,
+                item.windowTitle,
+                item.accountUsername,
+                item.accountUsername,
+                now,
+                rebound.id
+              );
+              if (rebound.group_id) affectedGroups.add(rebound.group_id);
+            } else {
+              const defaultLabel = String(item.accountUsername || item.label || item.windowTitle || item.processName).slice(0, 60);
+              seenCanonicalIds.add(item.agentId);
+              insertStmt.run(
+                item.agentId,
+                item.agentId,
+                item.accountKey,
+                item.accountUsername,
+                item.hwnd,
+                item.pid,
+                item.processName,
+                item.windowTitle,
+                defaultLabel,
+                now
+              );
+            }
+          }
+
+          // Auto-delete any unlinked offline instances & invalid windows immediately so zero stale junk accumulates
+          purgeInvalidAndStaleInstances();
+
+          for (const gid of affectedGroups) {
+            broadcastGroupUpdate(gid);
+          }
+          broadcastAdminState();
+          return sendJson(res, 200, { ok: true, demand: computeDemandMap(now), serverNowMs: now });
+        }
+
+        if (method === 'POST' && pathname.startsWith('/api/agent/frame/')) {
+          const reportedId = decodeURIComponent(pathname.slice('/api/agent/frame/'.length));
+          const inst = db.prepare('SELECT id, group_id, privacy_mode FROM instances WHERE agent_id = ? OR id = ?').get(reportedId, reportedId);
+          if (!inst) return sendJson(res, 404, { error: 'Unknown instance' });
+          const instanceId = inst.id;
+
+          const mime = String(req.headers['content-type'] || 'image/jpeg').split(';')[0].trim();
+          if (!['image/webp', 'image/jpeg', 'image/png'].includes(mime)) {
+            return sendJson(res, 415, { error: 'Unsupported image format' });
+          }
+          const buf = await readBody(req, 3 * 1024 * 1024);
+          if (!buf.length) return sendJson(res, 400, { error: 'Empty frame' });
+
+          const width = Number(req.headers['x-frame-width']) || 1280;
+          const height = Number(req.headers['x-frame-height']) || 720;
+          const now = Date.now();
+          const frameObj = { buf, mime, updatedAt: now, width, height };
+          frames.set(instanceId, frameObj);
+          const measuredFps = recordAndMeasureFps(instanceId, now);
+          db.prepare('UPDATE instances SET last_frame_at = ?, frame_mime = ?, frame_width = ?, frame_height = ? WHERE id = ?')
+            .run(now, mime, width, height, instanceId);
+
+          broadcastFrameUpdate(instanceId, frameObj, measuredFps);
+          return sendJson(res, 200, { ok: true, updatedAt: now, measuredFps });
+        }
+      }
+
+      // ---------------- STATIC ROUTES ----------------
+      if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+        return serveStatic(res, 'index.html', req);
+      }
+      if (method === 'GET' && (pathname === '/admin' || pathname === '/admin.html')) {
+        return serveStatic(res, 'admin.html', req);
+      }
+      if (method === 'GET' && pathname.startsWith('/v/')) {
+        return serveStatic(res, 'index.html', req);
+      }
+      if (method === 'GET') {
+        return serveStatic(res, pathname.replace(/^\/+/, ''), req);
+      }
+
+      sendJson(res, 405, { error: 'Method not allowed' });
+    } catch (err) {
+      const status = err?.status || 500;
+      if (status >= 500) console.error('[Server Error]', err);
+      if (!res.headersSent) {
+        sendJson(res, status, { error: status >= 500 ? 'Internal server error' : err.message });
+      }
+    }
+  });
+
+  function close() {
+    clearInterval(housekeepingTimer);
+    for (const v of viewers.values()) v.res.end();
+    for (const set of mjpegStreams.values()) {
+      for (const entry of set) entry.res.end();
+    }
+    for (const r of adminStreams) r.end();
+    for (const r of agentStreams) r.end();
+    for (const r of publicStreams) r.end();
+    viewers.clear();
+    mjpegStreams.clear();
+    adminStreams.clear();
+    agentStreams.clear();
+    publicStreams.clear();
+    db.close();
+    return new Promise((resolve) => server.close(resolve));
+  }
+
+  return { server, db, secrets, close, computeDemandMap, checkAgentOfflineCleanup };
+}
+
+// Run directly when executed as main module
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  const port = Number(process.env.PORT || 3080);
+  const isCloud = Boolean(
+    process.env.PORT ||
+      process.env.RENDER ||
+      process.env.RAILWAY_ENVIRONMENT ||
+      process.env.FLY_APP_NAME ||
+      process.env.NODE_ENV === 'production'
+  );
+  const host = process.env.HOST || (isCloud ? '0.0.0.0' : '127.0.0.1');
+  const { server, secrets, close } = createPilotServer();
+
+  const shutdown = (signal) => {
+    console.log(`\n[Server] Received ${signal}, shutting down cleanly...`);
+    close().finally(() => process.exit(0));
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  server.listen(port, host, () => {
+    const displayHost = host === '0.0.0.0' ? 'localhost' : host;
+    const usingEnvSecrets = Boolean(process.env.ADMIN_TOKEN && process.env.AGENT_TOKEN);
+    console.log('');
+    console.log('=======================================================');
+    console.log('  Clover Hub Pilot — Server Running');
+    console.log('=======================================================');
+    console.log(`  Listening     : http://${host}:${port}`);
+    console.log(`  Client Portal : http://${displayHost}:${port}/`);
+    console.log(`  Admin Panel   : http://${displayHost}:${port}/admin`);
+    if (usingEnvSecrets) {
+      console.log('  Tokens        : Loaded from ADMIN_TOKEN / AGENT_TOKEN env vars');
+    } else {
+      console.log(`  Admin Token   : ${secrets.adminToken}`);
+      console.log(`  Agent Token   : ${secrets.agentToken}`);
+      console.log('  Secrets saved : data/local-secrets.json');
+    }
+    console.log(`  Trust Proxy   : ${process.env.TRUST_PROXY === '1' ? 'ENABLED' : 'OFF (local mode)'}`);
+    console.log('=======================================================');
+    console.log('');
+  });
+}
