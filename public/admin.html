@@ -76,13 +76,9 @@
           <h1 id="admin-auth-heading">Clover Hub Pilot</h1>
         </div>
       </div>
-      <p class="subtitle">
-        Paste the <strong>Admin Token</strong> printed in your terminal when starting <code>server.mjs</code> (saved in <code>data/local-secrets.json</code>). Authenticated via secure <code>HttpOnly</code> session cookie.
-      </p>
       <form id="admin-auth-form" class="form-stack" novalidate>
         <div class="field">
           <label for="admin-token-input">Admin Token</label>
-          <span id="token-hint" class="hint">Starts with adm_ (never exposed in browser URLs)</span>
           <input
             id="admin-token-input"
             type="password"
@@ -90,7 +86,6 @@
             required
             minlength="8"
             autocomplete="current-password"
-            aria-describedby="token-hint"
             data-error="token-error"
           >
           <div id="token-error" class="error-msg">Enter your admin token.</div>
