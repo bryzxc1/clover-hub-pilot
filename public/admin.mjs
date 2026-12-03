@@ -118,7 +118,7 @@ const state = {
   watchPollTimer: null,
   overviewCardRefs: new Map(),
   frameLoading: new Map(),
-  hideCodes: localStorage.getItem('clover_admin_hide_codes') === '1',
+  hideCodes: localStorage.getItem('clover_admin_hide_codes') !== '0',
   codeOverrides: new Map(),
 };
 
