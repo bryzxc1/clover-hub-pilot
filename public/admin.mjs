@@ -275,6 +275,11 @@ function renderStats() {
         : 'Idle (0%)';
 }
 
+function formatInstanceName(inst) {
+  if (!inst.accountUsername || inst.label === inst.accountUsername) return inst.label;
+  return `${inst.label} (${inst.accountUsername})`;
+}
+
 function formatInstanceDisplay(inst) {
   const pcTag = inst.machineId ? `[${inst.machineId}] ` : '';
   const userSuffix = inst.accountUsername ? ` (${inst.accountUsername})` : '';
@@ -319,7 +324,7 @@ function renderInstances(force = false) {
 
     const titleWrap = document.createElement('div');
     const strong = document.createElement('strong');
-    strong.textContent = inst.accountUsername ? `${inst.label} (${inst.accountUsername})` : inst.label;
+    strong.textContent = formatInstanceName(inst);
     const sub = document.createElement('div');
     sub.className = 'frame-meta';
     sub.textContent = `${inst.machineId || 'PC-1'} · ${inst.processName} · ${inst.windowTitle}`;
@@ -1015,7 +1020,7 @@ async function syncAdminMonitor() {
 
 function openAdminWatch(inst) {
   state.watchInstanceId = inst.id;
-  adminWatchTitle.textContent = inst.accountUsername ? `${inst.label} (${inst.accountUsername})` : inst.label;
+  adminWatchTitle.textContent = formatInstanceName(inst);
   adminWatchPc.textContent = inst.machineId || 'PC-1';
   adminWatchMeta.textContent = `${inst.processName} · ${inst.windowTitle}`;
   adminWatchFps.textContent = '30 FPS target';
@@ -1202,7 +1207,7 @@ function renderOverview(force = false) {
     titleRow.className = 'row-between';
     const titleEl = document.createElement('strong');
     titleEl.className = 'monitor-card-title';
-    titleEl.textContent = inst.accountUsername ? `${inst.label} (${inst.accountUsername})` : inst.label;
+    titleEl.textContent = formatInstanceName(inst);
     titleRow.append(titleEl);
 
     const metaRow = document.createElement('div');
