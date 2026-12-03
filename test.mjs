@@ -505,3 +505,61 @@ test('Multi-PC support: 3 simultaneous PCs do not collide or knock each other of
     await cleanup();
   }
 });
+
+test('Admin Monitor Overview: /api/admin/monitor demand, /api/admin/frame access, and machine disconnect state', async () => {
+  const { baseUrl, cleanup } = await startTempServer();
+  try {
+    const hb1 = await (
+      await fetch(`${baseUrl}/api/agent/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
+        body: JSON.stringify({
+          machineId: 'PC-2',
+          instances: [{ id: 'PC-2:win-1', hwnd: 1, pid: 10, processName: 'RobloxPlayerBeta.exe', windowTitle: 'Roblox', label: 'Acc1' }],
+        }),
+      })
+    ).json();
+    assert.equal(hb1.demand['PC-2:win-1'].tier, 0);
+
+    const mon = await fetch(`${baseUrl}/api/admin/monitor`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+      body: JSON.stringify({ active: true, previewAll: true, watchInstanceId: 'PC-2:win-1' }),
+    });
+    assert.equal(mon.status, 200);
+
+    const hb2 = await (
+      await fetch(`${baseUrl}/api/agent/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
+        body: JSON.stringify({
+          machineId: 'PC-2',
+          instances: [{ id: 'PC-2:win-1', hwnd: 1, pid: 10, processName: 'RobloxPlayerBeta.exe', windowTitle: 'Roblox', label: 'Acc1' }],
+        }),
+      })
+    ).json();
+    assert.equal(hb2.demand['PC-2:win-1'].tier, 2);
+
+    await fetch(`${baseUrl}/api/agent/frame/${encodeURIComponent('PC-2:win-1')}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg', 'X-Agent-Token': 'agt_test_secret_5678', 'X-Frame-Width': '640', 'X-Frame-Height': '360' },
+      body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+
+    const fr = await fetch(`${baseUrl}/api/admin/frame/${encodeURIComponent('PC-2:win-1')}`, {
+      headers: { 'X-Admin-Token': 'adm_test_secret_1234' },
+    });
+    assert.equal(fr.status, 200);
+    assert.equal(fr.headers.get('content-type'), 'image/jpeg');
+
+    const st = await (
+      await fetch(`${baseUrl}/api/admin/state`, { headers: { 'X-Admin-Token': 'adm_test_secret_1234' } })
+    ).json();
+    assert.equal(st.machines.length, 1);
+    assert.equal(st.machines[0].id, 'PC-2');
+    assert.equal(st.machines[0].online, true);
+    assert.equal(st.machines[0].onlineWindows, 1);
+  } finally {
+    await cleanup();
+  }
+});

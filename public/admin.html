@@ -107,6 +107,10 @@
         <div class="row-actions">
           <div class="segmented" role="tablist" aria-label="Admin workspace layout">
             <button type="button" id="tab-split" class="seg-btn" role="tab" aria-selected="true">Split View</button>
+            <button type="button" id="tab-overview" class="seg-btn" role="tab" aria-selected="false">
+              <span>Overview</span>
+              <span id="overview-alert-pill" class="mini-alert-pill hidden" aria-label="Disconnected count">0</span>
+            </button>
             <button type="button" id="tab-groups" class="seg-btn" role="tab" aria-selected="false">Client Groups</button>
             <button type="button" id="tab-windows" class="seg-btn" role="tab" aria-selected="false">PC Windows</button>
           </div>
@@ -138,6 +142,40 @@
           <strong id="stat-load" class="stat-value">Idle (0%)</strong>
         </div>
       </div>
+
+      <!-- Admin Monitor Overview Panel -->
+      <section id="overview-panel" class="panel stack-md hidden" aria-labelledby="overview-heading">
+        <div class="section-head">
+          <div class="row-actions">
+            <h2 id="overview-heading">Monitor Overview (<span id="overview-count">0</span>)</h2>
+            <span id="overview-health-badge" class="badge badge-running">All Systems Healthy</span>
+          </div>
+          <div class="row-actions">
+            <button type="button" id="toggle-previews-btn" class="btn btn-sm" aria-pressed="false">Live Previews: Off</button>
+            <button type="button" id="overview-clear-offline-btn" class="btn btn-sm hidden">Clear Offline</button>
+          </div>
+        </div>
+
+        <div id="overview-machines-strip" class="health-strip" aria-label="PC Agents status"></div>
+
+        <div class="row-between">
+          <div class="filter-pills" role="group" aria-label="Filter instances by status">
+            <button type="button" class="filter-pill is-active" data-overview-filter="all">All</button>
+            <button type="button" class="filter-pill" data-overview-filter="online">Online</button>
+            <button type="button" class="filter-pill" data-overview-filter="offline">Disconnected</button>
+            <button type="button" class="filter-pill" data-overview-filter="unassigned">Unassigned</button>
+          </div>
+          <search>
+            <label for="overview-search" class="visually-hidden">Search monitor instances</label>
+            <input id="overview-search" type="search" class="input" placeholder="Search account, PC, or client…">
+          </search>
+        </div>
+
+        <p id="no-overview-hint" class="subtitle hidden">
+          No instances match the current filter.
+        </p>
+        <div id="overview-grid" class="monitor-grid"></div>
+      </section>
 
       <!-- Workspace Grid -->
       <div id="admin-workspace-grid" class="admin-grid" data-view="split">
@@ -300,6 +338,44 @@
       </li>
     </ul>
   </div>
+
+  <!-- Admin Watch Live Modal -->
+  <dialog id="admin-watch-dialog" closedby="any" aria-labelledby="admin-watch-title">
+    <div class="dialog-header">
+      <div class="row-actions">
+        <h1 id="admin-watch-title">Monitor Live</h1>
+        <span id="admin-watch-pc" class="badge">PC-1</span>
+        <span class="badge badge-live">
+          <span class="status-dot status-dot-live" aria-hidden="true"></span>
+          <span>LIVE</span>
+        </span>
+      </div>
+      <div class="row-actions">
+        <form method="dialog">
+          <button type="submit" value="close" class="btn btn-sm">Close</button>
+        </form>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <div class="live-stage">
+        <img
+          id="admin-watch-img"
+          class="frame-img hidden"
+          alt="Admin live monitor stream"
+          width="1280"
+          height="720"
+        >
+        <div id="admin-watch-placeholder" class="frame-placeholder">
+          <strong>Starting live monitor…</strong>
+          <span>Requesting stream from agent (30 FPS).</span>
+        </div>
+      </div>
+      <div class="row-between">
+        <span id="admin-watch-meta" class="frame-meta">Admin live monitor</span>
+        <span id="admin-watch-fps" class="code-chip">30 FPS target</span>
+      </div>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast-region" popover="manual" role="status" aria-live="polite"></div>
 

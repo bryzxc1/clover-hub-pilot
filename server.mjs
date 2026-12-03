@@ -223,6 +223,8 @@ export function createPilotServer(options = {}) {
   const publicStreams = new Set(); // Set<http.ServerResponse> for instant header counter & 6x6 showcase updates
   const rateLimits = new Map(); // key -> { count, resetAt }
   const agentHeartbeats = new Map(); // machineId -> lastHeartbeatAt (supports 3+ simultaneous Pilot PCs!)
+  const machineLastSeen = new Map(); // machineId -> lastSeenAt (retained after disconnect for admin monitoring)
+  const adminMonitor = { active: false, previewAll: false, watchInstanceId: null, updatedAt: 0 };
 
   if (startupFramesGuard) purgeInvalidAndStaleInstances();
 
@@ -359,52 +361,73 @@ export function createPilotServer(options = {}) {
     };
 
     const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
+    const monitorActive = adminMonitor.active && nowMs - adminMonitor.updatedAt < 15_000;
     const demand = {};
     for (const inst of listAllInstances()) {
       const agentKey = inst.agent_id || inst.id;
-      if (!inst.is_online || !inst.group_id) {
+      if (!inst.is_online) {
         demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'unassigned_or_offline' };
         continue;
       }
-      const group = groupsById.get(inst.group_id);
-      if (!group || effectiveStatus(group, nowMs) === 'COMPLETED') {
-        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'completed' };
-        continue;
+
+      let rule = null;
+      if (inst.group_id) {
+        const group = groupsById.get(inst.group_id);
+        const gv = group && effectiveStatus(group, nowMs) !== 'COMPLETED' && !group.privacy_mode && !inst.privacy_mode
+          ? groupViewers.get(group.id)
+          : null;
+        if (gv && gv.total > 0) {
+          if (gv.liveInstanceFps.has(inst.id)) {
+            const { fps, quality: preset } = gv.liveInstanceFps.get(inst.id);
+            const prof = qualityProfile(preset, true);
+            rule = {
+              tier: 2,
+              fps,
+              intervalMs: Math.max(8, Math.round(1000 / fps)),
+              maxWidth: prof.maxWidth,
+              quality: prof.quality,
+              reason: 'active_live',
+            };
+          } else {
+            const fps = Math.max(1, gv.overviewFps);
+            const prof = qualityProfile(gv.overviewQuality, false);
+            rule = {
+              tier: 1,
+              fps,
+              intervalMs: Math.max(16, Math.round(1000 / fps)),
+              maxWidth: prof.maxWidth,
+              quality: prof.quality,
+              reason: 'overview',
+            };
+          }
+        }
       }
-      if (group.privacy_mode || inst.privacy_mode) {
-        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'privacy_mode' };
-        continue;
+
+      if (monitorActive) {
+        if (adminMonitor.watchInstanceId === inst.id) {
+          const fps = Math.max(rule?.fps || 0, 30);
+          rule = {
+            tier: 2,
+            fps,
+            intervalMs: Math.min(rule?.intervalMs || 999, 33),
+            maxWidth: Math.max(rule?.maxWidth || 0, 1280),
+            quality: Math.max(rule?.quality || 0, 84),
+            reason: rule?.reason || 'admin_watch',
+          };
+        } else if (adminMonitor.previewAll) {
+          const fps = Math.max(rule?.fps || 0, 4);
+          rule = {
+            tier: Math.max(rule?.tier || 0, 1),
+            fps,
+            intervalMs: Math.min(rule?.intervalMs || 999, 250),
+            maxWidth: Math.max(rule?.maxWidth || 0, 640),
+            quality: Math.max(rule?.quality || 0, 72),
+            reason: rule?.reason || 'admin_overview',
+          };
+        }
       }
-      const gv = groupViewers.get(group.id);
-      if (!gv || gv.total === 0) {
-        demand[agentKey] = { tier: 0, intervalMs: 0, maxWidth: 0, reason: 'no_viewers' };
-        continue;
-      }
-      if (gv.liveInstanceFps.has(inst.id)) {
-        const { fps, quality: preset } = gv.liveInstanceFps.get(inst.id);
-        const prof = qualityProfile(preset, true);
-        const intervalMs = Math.max(8, Math.round(1000 / fps));
-        demand[agentKey] = {
-          tier: 2,
-          fps,
-          intervalMs,
-          maxWidth: prof.maxWidth,
-          quality: prof.quality,
-          reason: 'active_live',
-        };
-      } else {
-        const fps = Math.max(1, gv.overviewFps);
-        const prof = qualityProfile(gv.overviewQuality, false);
-        const intervalMs = Math.max(16, Math.round(1000 / fps));
-        demand[agentKey] = {
-          tier: 1,
-          fps,
-          intervalMs,
-          maxWidth: prof.maxWidth,
-          quality: prof.quality,
-          reason: 'overview',
-        };
-      }
+
+      demand[agentKey] = rule || { tier: 0, intervalMs: 0, maxWidth: 0, reason: inst.group_id ? 'no_viewers' : 'unassigned' };
     }
     return demand;
   }
@@ -468,10 +491,39 @@ export function createPilotServer(options = {}) {
     });
 
     const onlineMachines = getOnlineMachines(nowMs);
+    const machineMap = new Map();
+    for (const [mid, ts] of machineLastSeen.entries()) {
+      machineMap.set(mid, {
+        id: mid,
+        online: onlineMachines.includes(mid),
+        lastSeenAt: ts,
+        totalWindows: 0,
+        onlineWindows: 0,
+        offlineWindows: 0,
+      });
+    }
+    for (const inst of instances) {
+      const m = machineMap.get(inst.machineId) || {
+        id: inst.machineId,
+        online: onlineMachines.includes(inst.machineId),
+        lastSeenAt: inst.lastSeenAt || null,
+        totalWindows: 0,
+        onlineWindows: 0,
+        offlineWindows: 0,
+      };
+      m.totalWindows += 1;
+      if (inst.isOnline) m.onlineWindows += 1;
+      else m.offlineWindows += 1;
+      if (!m.lastSeenAt || (inst.lastSeenAt && inst.lastSeenAt > m.lastSeenAt)) m.lastSeenAt = inst.lastSeenAt;
+      machineMap.set(inst.machineId, m);
+    }
+    const machines = [...machineMap.values()].sort((a, b) => Number(a.online) - Number(b.online) || a.id.localeCompare(b.id));
+
     return {
       serverNowMs: nowMs,
       agentOnline: onlineMachines.length > 0,
       onlineMachines,
+      machines,
       groups,
       instances,
     };
@@ -611,6 +663,16 @@ export function createPilotServer(options = {}) {
   }
 
   function broadcastFrameUpdate(instanceId, frame, measuredFps) {
+    if (adminMonitor.active && Date.now() - adminMonitor.updatedAt < 15_000) {
+      for (const res of adminStreams) {
+        sendSse(res, 'frame_updated', {
+          instanceId,
+          updatedAt: frame.updatedAt,
+          measuredFps,
+        });
+      }
+    }
+
     const inst = db.prepare('SELECT group_id, privacy_mode FROM instances WHERE id = ?').get(instanceId);
     if (!inst || !inst.group_id || inst.privacy_mode) return;
     const group = getGroupById(inst.group_id);
@@ -678,6 +740,12 @@ export function createPilotServer(options = {}) {
         viewers.delete(vid);
         demandChanged = true;
       }
+    }
+    if (adminMonitor.active && now - adminMonitor.updatedAt > 15_000) {
+      adminMonitor.active = false;
+      adminMonitor.previewAll = false;
+      adminMonitor.watchInstanceId = null;
+      demandChanged = true;
     }
     const runningGroups = db.prepare("SELECT * FROM groups WHERE status = 'RUNNING'").all();
     for (const g of runningGroups) {
@@ -1115,6 +1183,32 @@ export function createPilotServer(options = {}) {
           return;
         }
 
+        if (method === 'POST' && pathname === '/api/admin/monitor') {
+          const body = await readJson(req);
+          const now = Date.now();
+          adminMonitor.active = Boolean(body.active);
+          adminMonitor.previewAll = adminMonitor.active && Boolean(body.previewAll);
+          adminMonitor.watchInstanceId = adminMonitor.active && body.watchInstanceId ? String(body.watchInstanceId) : null;
+          adminMonitor.updatedAt = now;
+          broadcastAgentDemand();
+          broadcastAdminState();
+          return sendJson(res, 200, { ok: true });
+        }
+
+        if (method === 'GET' && pathname.startsWith('/api/admin/frame/')) {
+          const instanceId = decodeURIComponent(pathname.slice('/api/admin/frame/'.length));
+          const frame = frames.get(instanceId);
+          if (!frame) return sendJson(res, 204, {});
+          res.writeHead(200, {
+            'Content-Type': frame.mime,
+            'Content-Length': frame.buf.length,
+            'Cache-Control': 'no-store',
+            'X-Frame-Timestamp': String(frame.updatedAt),
+          });
+          res.end(frame.buf);
+          return;
+        }
+
         if (method === 'POST' && pathname === '/api/admin/groups') {
           const body = await readJson(req);
           const clientName = String(body.clientName || '').trim();
@@ -1355,6 +1449,7 @@ export function createPilotServer(options = {}) {
             .slice(0, 40) || 'PC-1';
           const now = Date.now();
           agentHeartbeats.set(machineId, now);
+          machineLastSeen.set(machineId, now);
 
           const seenCanonicalIds = new Set();
           const affectedGroups = new Set();

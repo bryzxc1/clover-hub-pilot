@@ -21,11 +21,32 @@ const agentStatusBadge = document.getElementById('agent-status-badge');
 const adminConnState = document.getElementById('admin-conn-state');
 
 const workspaceGrid = document.getElementById('admin-workspace-grid');
+const overviewPanel = document.getElementById('overview-panel');
 const groupsPanel = document.getElementById('groups-panel');
 const windowsPanel = document.getElementById('windows-panel');
 const tabSplit = document.getElementById('tab-split');
+const tabOverview = document.getElementById('tab-overview');
 const tabGroups = document.getElementById('tab-groups');
 const tabWindows = document.getElementById('tab-windows');
+const overviewAlertPill = document.getElementById('overview-alert-pill');
+
+const overviewCountEl = document.getElementById('overview-count');
+const overviewHealthBadge = document.getElementById('overview-health-badge');
+const overviewMachinesStrip = document.getElementById('overview-machines-strip');
+const overviewSearch = document.getElementById('overview-search');
+const noOverviewHint = document.getElementById('no-overview-hint');
+const overviewGrid = document.getElementById('overview-grid');
+const togglePreviewsBtn = document.getElementById('toggle-previews-btn');
+const overviewClearOfflineBtn = document.getElementById('overview-clear-offline-btn');
+const overviewFilterBtns = [...document.querySelectorAll('[data-overview-filter]')];
+
+const adminWatchDialog = document.getElementById('admin-watch-dialog');
+const adminWatchTitle = document.getElementById('admin-watch-title');
+const adminWatchPc = document.getElementById('admin-watch-pc');
+const adminWatchImg = document.getElementById('admin-watch-img');
+const adminWatchPlaceholder = document.getElementById('admin-watch-placeholder');
+const adminWatchMeta = document.getElementById('admin-watch-meta');
+const adminWatchFps = document.getElementById('admin-watch-fps');
 
 const statGroups = document.getElementById('stat-groups');
 const statWindows = document.getElementById('stat-windows');
@@ -87,25 +108,44 @@ const state = {
   linkCheckedIds: new Set(),
   lastInstancesSig: '',
   lastGroupsSig: '',
+  lastOverviewSig: '',
   activeView: localStorage.getItem('clover_admin_view') || 'split',
+  overviewFilter: 'all',
+  overviewPreviews: false,
+  watchInstanceId: null,
+  monitorHeartbeatTimer: null,
+  watchPollTimer: null,
+  overviewCardRefs: new Map(),
+  frameLoading: new Map(),
 };
 
 // Clear any legacy token previously stored in sessionStorage
 sessionStorage.removeItem('pilothub_admin_token');
 
 function setAdminView(view) {
-  state.activeView = ['split', 'groups', 'windows'].includes(view) ? view : 'split';
+  state.activeView = ['split', 'overview', 'groups', 'windows'].includes(view) ? view : 'split';
   localStorage.setItem('clover_admin_view', state.activeView);
   workspaceGrid.dataset.view = state.activeView;
   tabSplit.setAttribute('aria-selected', String(state.activeView === 'split'));
+  tabOverview.setAttribute('aria-selected', String(state.activeView === 'overview'));
   tabGroups.setAttribute('aria-selected', String(state.activeView === 'groups'));
   tabWindows.setAttribute('aria-selected', String(state.activeView === 'windows'));
+
+  const isOverview = state.activeView === 'overview';
+  overviewPanel.classList.toggle('hidden', !isOverview);
+  workspaceGrid.classList.toggle('hidden', isOverview);
   groupsPanel.classList.toggle('hidden', state.activeView === 'windows');
   windowsPanel.classList.toggle('hidden', state.activeView === 'groups');
+
+  if (state.authenticated) {
+    syncAdminMonitor();
+    if (isOverview) renderOverview(true);
+  }
 }
 
 setAdminView(state.activeView);
 tabSplit.addEventListener('click', () => setAdminView('split'));
+tabOverview.addEventListener('click', () => setAdminView('overview'));
 tabGroups.addEventListener('click', () => setAdminView('groups'));
 tabWindows.addEventListener('click', () => setAdminView('windows'));
 
@@ -649,6 +689,7 @@ function renderState(data) {
   renderStats();
   renderInstances();
   renderGroups();
+  renderOverview();
 }
 
 function updatePickerSaveLabel(dialogEl, count) {
@@ -832,6 +873,339 @@ linkForm.addEventListener('submit', async (e) => {
 
 instanceSearch.addEventListener('input', () => renderInstances(true));
 groupSearch.addEventListener('input', () => renderGroups(true));
+overviewSearch.addEventListener('input', () => renderOverview(true));
+overviewClearOfflineBtn.addEventListener('click', () => clearOfflineBtn.click());
+
+for (const btn of overviewFilterBtns) {
+  btn.addEventListener('click', () => {
+    state.overviewFilter = btn.dataset.overviewFilter || 'all';
+    for (const b of overviewFilterBtns) b.classList.toggle('is-active', b === btn);
+    renderOverview(true);
+  });
+}
+
+togglePreviewsBtn.addEventListener('click', () => {
+  state.overviewPreviews = !state.overviewPreviews;
+  togglePreviewsBtn.setAttribute('aria-pressed', String(state.overviewPreviews));
+  togglePreviewsBtn.textContent = state.overviewPreviews ? 'Live Previews: ON' : 'Live Previews: Off';
+  togglePreviewsBtn.classList.toggle('btn-primary', state.overviewPreviews);
+  syncAdminMonitor();
+  renderOverview(true);
+});
+
+function formatAgo(ts) {
+  if (!ts) return 'never';
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 10) return 'just now';
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return `${Math.floor(hr / 24)}d ago`;
+}
+
+function swapAdminFrame(slotKey, imgEl, placeholderEl, instanceId, stamp) {
+  let slot = state.frameLoading.get(slotKey);
+  if (!slot) {
+    slot = { inFlight: false, pending: null };
+    state.frameLoading.set(slotKey, slot);
+  }
+  const url = `/api/admin/frame/${encodeURIComponent(instanceId)}?t=${stamp || Date.now()}`;
+  if (slot.inFlight) {
+    slot.pending = url;
+    return;
+  }
+  slot.inFlight = true;
+  const loader = new Image();
+  const done = () => {
+    slot.inFlight = false;
+    if (slot.pending) {
+      const next = slot.pending;
+      slot.pending = null;
+      const nextStamp = next.split('?t=')[1];
+      swapAdminFrame(slotKey, imgEl, placeholderEl, instanceId, nextStamp);
+    }
+  };
+  loader.onload = () => {
+    imgEl.src = url;
+    imgEl.classList.remove('hidden');
+    if (placeholderEl) placeholderEl.classList.add('hidden');
+    done();
+  };
+  loader.onerror = done;
+  loader.src = url;
+}
+
+async function syncAdminMonitor() {
+  if (!state.authenticated) return;
+  const isOverview = state.activeView === 'overview';
+  const active = Boolean((isOverview && state.overviewPreviews) || state.watchInstanceId);
+  clearInterval(state.monitorHeartbeatTimer);
+  state.monitorHeartbeatTimer = null;
+
+  const push = () =>
+    fetch('/api/admin/monitor', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        active,
+        previewAll: Boolean(isOverview && state.overviewPreviews),
+        watchInstanceId: state.watchInstanceId,
+      }),
+    }).catch(() => {});
+
+  push();
+  if (active) {
+    state.monitorHeartbeatTimer = setInterval(push, 8000);
+  }
+}
+
+function openAdminWatch(inst) {
+  state.watchInstanceId = inst.id;
+  adminWatchTitle.textContent = inst.accountUsername ? `${inst.label} (${inst.accountUsername})` : inst.label;
+  adminWatchPc.textContent = inst.machineId || 'PC-1';
+  adminWatchMeta.textContent = `${inst.processName} · ${inst.windowTitle}`;
+  adminWatchFps.textContent = '30 FPS target';
+  adminWatchImg.classList.add('hidden');
+  adminWatchImg.removeAttribute('src');
+  adminWatchPlaceholder.classList.remove('hidden');
+  adminWatchDialog.showModal();
+  syncAdminMonitor();
+  swapAdminFrame('watch', adminWatchImg, adminWatchPlaceholder, inst.id, Date.now());
+  clearInterval(state.watchPollTimer);
+  state.watchPollTimer = setInterval(() => {
+    if (!adminWatchDialog.open || !state.watchInstanceId) return;
+    if (Date.now() - state.lastSseAt > 1200) {
+      swapAdminFrame('watch', adminWatchImg, adminWatchPlaceholder, state.watchInstanceId, Date.now());
+    }
+  }, 450);
+}
+
+adminWatchDialog.addEventListener('close', () => {
+  clearInterval(state.watchPollTimer);
+  state.watchPollTimer = null;
+  state.watchInstanceId = null;
+  adminWatchImg.removeAttribute('src');
+  syncAdminMonitor();
+});
+
+function renderOverview(force = false) {
+  if (!state.data) return;
+  const machines = state.data.machines || [];
+  const allInst = state.data.instances || [];
+  const groupsById = new Map((state.data.groups || []).map((g) => [g.id, g]));
+
+  const offlineInstCount = allInst.filter((i) => !i.isOnline).length;
+  const offlineMachineCount = machines.filter((m) => !m.online).length;
+  const totalAlerts = offlineInstCount + offlineMachineCount;
+
+  overviewAlertPill.textContent = String(totalAlerts);
+  overviewAlertPill.classList.toggle('hidden', totalAlerts === 0);
+
+  if (state.activeView !== 'overview') return;
+
+  const onlineCount = allInst.filter((i) => i.isOnline).length;
+  const unassignedCount = allInst.filter((i) => !i.groupId).length;
+  overviewCountEl.textContent = String(allInst.length);
+  overviewClearOfflineBtn.classList.toggle('hidden', offlineInstCount === 0);
+  overviewClearOfflineBtn.textContent = `Clear Offline (${offlineInstCount})`;
+
+  if (totalAlerts > 0) {
+    overviewHealthBadge.className = 'badge badge-offline';
+    overviewHealthBadge.replaceChildren(
+      makeDot('off'),
+      document.createTextNode(
+        `${offlineInstCount} Window${offlineInstCount === 1 ? '' : 's'} Offline` +
+          (offlineMachineCount > 0 ? ` · ${offlineMachineCount} PC Disconnected` : '')
+      )
+    );
+  } else {
+    overviewHealthBadge.className = 'badge badge-running';
+    overviewHealthBadge.replaceChildren(makeDot('online'), document.createTextNode(`All Healthy (${onlineCount} Online)`));
+  }
+
+  for (const btn of overviewFilterBtns) {
+    const f = btn.dataset.overviewFilter;
+    if (f === 'all') btn.textContent = `All (${allInst.length})`;
+    else if (f === 'online') btn.textContent = `Online (${onlineCount})`;
+    else if (f === 'offline') btn.textContent = `Disconnected (${offlineInstCount})`;
+    else if (f === 'unassigned') btn.textContent = `Unassigned (${unassignedCount})`;
+  }
+
+  overviewMachinesStrip.replaceChildren();
+  if (machines.length === 0) {
+    const emptyChip = document.createElement('span');
+    emptyChip.className = 'machine-chip is-offline';
+    emptyChip.append(makeDot('off'), document.createTextNode('No PC agents connected yet'));
+    overviewMachinesStrip.append(emptyChip);
+  } else {
+    for (const m of machines) {
+      const chip = document.createElement('span');
+      chip.className = m.online ? 'machine-chip' : 'machine-chip is-offline';
+      const detail = m.online
+        ? `${m.id} · Online (${m.onlineWindows} active${m.offlineWindows ? `, ${m.offlineWindows} off` : ''})`
+        : `${m.id} · Disconnected (${formatAgo(m.lastSeenAt)})`;
+      chip.append(makeDot(m.online ? 'online' : 'off'), document.createTextNode(detail));
+      overviewMachinesStrip.append(chip);
+    }
+  }
+
+  const q = overviewSearch.value.trim().toLowerCase();
+  const filtered = allInst
+    .filter((inst) => {
+      if (state.overviewFilter === 'online' && !inst.isOnline) return false;
+      if (state.overviewFilter === 'offline' && inst.isOnline) return false;
+      if (state.overviewFilter === 'unassigned' && inst.groupId) return false;
+      if (!q) return true;
+      const g = inst.groupId ? groupsById.get(inst.groupId) : null;
+      return `${inst.machineId || ''} ${inst.label} ${inst.accountUsername || ''} ${inst.windowTitle} ${g?.clientName || ''}`
+        .toLowerCase()
+        .includes(q);
+    })
+    .sort((a, b) => Number(a.isOnline) - Number(b.isOnline) || (a.machineId || '').localeCompare(b.machineId || '') || a.label.localeCompare(b.label));
+
+  noOverviewHint.classList.toggle('hidden', filtered.length > 0);
+
+  const sig = JSON.stringify([
+    state.overviewFilter,
+    q,
+    state.overviewPreviews,
+    filtered.map((i) => [i.id, i.machineId, i.label, i.accountUsername, i.groupId, i.isOnline, i.privacyMode, i.demandTier]),
+    (state.data.groups || []).map((g) => [g.id, g.clientName, g.status]),
+  ]);
+
+  if (!force && sig === state.lastOverviewSig) {
+    // Only refresh frame images or offline timestamps without rebuilding cards
+    for (const inst of filtered) {
+      const ref = state.overviewCardRefs.get(inst.id);
+      if (!ref) continue;
+      if (inst.isOnline && state.overviewPreviews && inst.lastFrameAt && inst.lastFrameAt !== ref.lastFrameAt) {
+        ref.lastFrameAt = inst.lastFrameAt;
+        swapAdminFrame(`ov:${inst.id}`, ref.img, ref.placeholder, inst.id, inst.lastFrameAt);
+      }
+      if (!inst.isOnline && ref.statusNote) {
+        ref.statusNote.textContent = `Last seen ${formatAgo(inst.lastSeenAt)}`;
+      }
+    }
+    return;
+  }
+  state.lastOverviewSig = sig;
+  state.overviewCardRefs.clear();
+  overviewGrid.replaceChildren();
+
+  for (const inst of filtered) {
+    const grp = inst.groupId ? groupsById.get(inst.groupId) : null;
+    const card = document.createElement('article');
+    card.className = inst.isOnline ? 'monitor-card' : 'monitor-card is-disconnected';
+
+    const stage = document.createElement('div');
+    stage.className = 'monitor-stage';
+    if (inst.isOnline) {
+      stage.title = 'Click to watch live';
+      stage.addEventListener('click', () => openAdminWatch(inst));
+    }
+
+    const stageTop = document.createElement('div');
+    stageTop.className = 'monitor-stage-top';
+
+    const pcBadge = document.createElement('span');
+    pcBadge.className = 'badge badge-overlay';
+    pcBadge.textContent = inst.machineId || 'PC-1';
+
+    const stBadge = document.createElement('span');
+    stBadge.className = inst.isOnline
+      ? inst.demandTier === 2
+        ? 'badge badge-live badge-overlay'
+        : 'badge badge-running badge-overlay'
+      : 'badge badge-offline badge-overlay';
+    const stLabel = !inst.isOnline ? 'Disconnected' : inst.demandTier === 2 ? 'Live' : inst.demandTier === 1 ? 'Snapshot' : 'Online';
+    stBadge.append(makeDot(inst.isOnline ? (inst.demandTier === 2 ? 'live' : 'online') : 'off'), document.createTextNode(stLabel));
+
+    stageTop.append(pcBadge, stBadge);
+
+    const img = document.createElement('img');
+    img.className = 'frame-img hidden';
+    img.alt = `${inst.label} preview`;
+    img.width = 640;
+    img.height = 360;
+
+    const placeholder = document.createElement('div');
+    placeholder.className = 'frame-placeholder';
+    const phStrong = document.createElement('strong');
+    phStrong.textContent = !inst.isOnline ? 'Disconnected' : state.overviewPreviews ? 'Waiting for frame…' : 'Preview Off (0% CPU)';
+    const phSub = document.createElement('span');
+    phSub.textContent = !inst.isOnline ? `Last seen ${formatAgo(inst.lastSeenAt)}` : 'Click Watch or enable Live Previews';
+    placeholder.append(phStrong, phSub);
+
+    stage.append(stageTop, img, placeholder);
+    if (inst.isOnline && (state.overviewPreviews || inst.lastFrameAt)) {
+      swapAdminFrame(`ov:${inst.id}`, img, placeholder, inst.id, inst.lastFrameAt || Date.now());
+    }
+
+    const body = document.createElement('div');
+    body.className = 'monitor-card-body';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'row-between';
+    const titleEl = document.createElement('strong');
+    titleEl.className = 'monitor-card-title';
+    titleEl.textContent = inst.accountUsername ? `${inst.label} (${inst.accountUsername})` : inst.label;
+    titleRow.append(titleEl);
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'row-between';
+    const grpSpan = document.createElement('span');
+    grpSpan.className = 'frame-meta';
+    grpSpan.textContent = grp ? `${grp.clientName} · ${grp.code}` : 'Unassigned';
+    const statusNote = document.createElement('span');
+    statusNote.className = 'frame-meta';
+    statusNote.textContent = inst.isOnline ? inst.processName : `Last seen ${formatAgo(inst.lastSeenAt)}`;
+    metaRow.append(grpSpan, statusNote);
+
+    const actions = document.createElement('div');
+    actions.className = 'row-between';
+
+    if (grp) {
+      const clock = document.createElement('span');
+      clock.className = 'code-chip';
+      clock.setAttribute('data-group-clock', grp.id);
+      clock.textContent = formatClock(liveRemaining(grp));
+      actions.append(clock);
+    } else {
+      const tag = document.createElement('span');
+      tag.className = 'badge';
+      tag.textContent = 'Not Linked';
+      actions.append(tag);
+    }
+
+    const actBtn = document.createElement('button');
+    actBtn.type = 'button';
+    if (inst.isOnline) {
+      actBtn.className = 'btn btn-primary btn-sm';
+      actBtn.textContent = 'Watch Live';
+      actBtn.addEventListener('click', () => openAdminWatch(inst));
+    } else {
+      actBtn.className = 'btn btn-danger btn-sm';
+      actBtn.textContent = 'Remove';
+      actBtn.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/instances/${encodeURIComponent(inst.id)}`, { method: 'DELETE' });
+          showToast('Removed disconnected window.');
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+    actions.append(actBtn);
+
+    body.append(titleRow, metaRow, actions);
+    card.append(stage, body);
+    overviewGrid.append(card);
+    state.overviewCardRefs.set(inst.id, { img, placeholder, statusNote, lastFrameAt: inst.lastFrameAt || 0 });
+  }
+}
 
 function connectAdminSse() {
   if (state.eventSource) state.eventSource.close();
@@ -843,6 +1217,22 @@ function connectAdminSse() {
   es.addEventListener('state', (ev) => {
     state.lastSseAt = Date.now();
     renderState(JSON.parse(ev.data));
+  });
+
+  es.addEventListener('frame_updated', (ev) => {
+    state.lastSseAt = Date.now();
+    const { instanceId, updatedAt, measuredFps } = JSON.parse(ev.data);
+    if (adminWatchDialog.open && state.watchInstanceId === instanceId) {
+      if (measuredFps > 0) adminWatchFps.textContent = `${measuredFps} fps actual · 30 FPS target`;
+      swapAdminFrame('watch', adminWatchImg, adminWatchPlaceholder, instanceId, updatedAt);
+    }
+    if (state.activeView === 'overview' && state.overviewPreviews) {
+      const ref = state.overviewCardRefs.get(instanceId);
+      if (ref) {
+        ref.lastFrameAt = updatedAt;
+        swapAdminFrame(`ov:${instanceId}`, ref.img, ref.placeholder, instanceId, updatedAt);
+      }
+    }
   });
 
   es.addEventListener('ping', () => {
@@ -861,6 +1251,7 @@ function enterConsole() {
   logoutBtn.classList.remove('hidden');
   refreshAdminState();
   connectAdminSse();
+  syncAdminMonitor();
   clearInterval(state.pollTimer);
   // Resilience fallback: if any proxy/tunnel buffers SSE, keep Admin UI synced every 4s
   state.pollTimer = setInterval(() => {
@@ -905,9 +1296,21 @@ authForm.addEventListener('submit', (e) => {
 
 logoutBtn.addEventListener('click', async () => {
   clearInterval(state.pollTimer);
+  clearInterval(state.monitorHeartbeatTimer);
+  clearInterval(state.watchPollTimer);
   state.pollTimer = null;
+  state.monitorHeartbeatTimer = null;
+  state.watchPollTimer = null;
+  state.watchInstanceId = null;
+  if (adminWatchDialog.open) adminWatchDialog.close();
   if (state.eventSource) state.eventSource.close();
   state.eventSource = null;
+  await fetch('/api/admin/monitor', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ active: false }),
+  }).catch(() => {});
   state.authenticated = false;
   await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
   appView.classList.add('hidden');

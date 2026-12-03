@@ -1801,6 +1801,143 @@ dialog[open]::backdrop,
   display: none;
 }
 
+/* =========================================================
+   Admin Monitor Overview & Disconnect Alerts
+   ========================================================= */
+.mini-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding-inline: 0.35rem;
+  margin-inline-start: 0.35rem;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.health-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.machine-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.42rem 0.78rem;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.machine-chip.is-offline {
+  border-color: color-mix(in oklab, var(--danger) 55%, var(--border));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.filter-pill {
+  border: 1px solid var(--border);
+  background: var(--glass-bg-subtle);
+  color: var(--text-muted);
+  border-radius: var(--radius-pill);
+  padding: 0.36rem 0.82rem;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.filter-pill:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.filter-pill.is-active {
+  background: var(--pill-active-bg);
+  color: var(--pill-active-text);
+  border-color: transparent;
+}
+
+.monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20.5rem), 1fr));
+  gap: 1rem;
+}
+
+.monitor-card {
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm), var(--glass-rim);
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.monitor-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md), var(--glass-rim);
+}
+
+.monitor-card.is-disconnected {
+  border-color: color-mix(in oklab, var(--danger) 60%, var(--glass-border));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--danger) 28%, transparent), var(--shadow-sm);
+}
+
+.monitor-stage {
+  position: relative;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  background-color: rgba(8, 12, 22, 0.72);
+  display: grid;
+  place-items: center;
+  overflow: clip;
+  cursor: pointer;
+}
+
+.monitor-stage-top {
+  position: absolute;
+  inset-block-start: 0.55rem;
+  inset-inline: 0.6rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.monitor-card-body {
+  padding: 0.85rem 0.95rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.monitor-card-title {
+  font-size: 0.98rem;
+  font-weight: 750;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hidden {
   display: none !important;
 }
