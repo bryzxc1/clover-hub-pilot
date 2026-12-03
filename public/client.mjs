@@ -173,6 +173,12 @@ function closePublicShowcaseSse() {
 
 function connectPublicShowcaseSse() {
   if (state.publicEventSource || state.eventSource) return;
+  // Immediate REST fetch so 6x6 showcase & header counter appear instantly even if proxy buffers SSE
+  fetch('/api/public/showcase', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => d && renderPublicShowcase(d))
+    .catch(() => {});
+
   const es = new EventSource('/api/public/events');
   state.publicEventSource = es;
   es.addEventListener('showcase', (ev) => {

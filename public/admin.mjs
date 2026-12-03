@@ -70,6 +70,8 @@ const state = {
   data: null,
   syncAtMs: Date.now(),
   eventSource: null,
+  lastSseAt: 0,
+  pollTimer: null,
   linkingGroupId: null,
   moreGroupId: null,
   createCheckedIds: new Set(),
@@ -109,7 +111,21 @@ async function api(path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (options.method && options.method !== 'GET') {
+    refreshAdminState().catch(() => {});
+  }
   return data;
+}
+
+async function refreshAdminState() {
+  if (!state.authenticated) return;
+  try {
+    const res = await fetch('/api/admin/state', { credentials: 'same-origin', cache: 'no-store' });
+    if (res.status === 401) return;
+    if (res.ok) renderState(await res.json());
+  } catch {
+    // ignore transient network errors
+  }
 }
 
 function makeDot(variant) {
@@ -770,7 +786,12 @@ function connectAdminSse() {
   adminConnState.textContent = 'Connected · Live Admin Sync';
 
   es.addEventListener('state', (ev) => {
+    state.lastSseAt = Date.now();
     renderState(JSON.parse(ev.data));
+  });
+
+  es.addEventListener('ping', () => {
+    state.lastSseAt = Date.now();
   });
 
   es.onerror = () => {
@@ -783,7 +804,15 @@ function enterConsole() {
   authView.classList.add('hidden');
   appView.classList.remove('hidden');
   logoutBtn.classList.remove('hidden');
+  refreshAdminState();
   connectAdminSse();
+  clearInterval(state.pollTimer);
+  // Resilience fallback: if any proxy/tunnel buffers SSE, keep Admin UI synced every 4s
+  state.pollTimer = setInterval(() => {
+    if (state.authenticated && Date.now() - state.lastSseAt > 4000) {
+      refreshAdminState();
+    }
+  }, 4000);
 }
 
 async function unlockWithToken(token) {
@@ -820,6 +849,8 @@ authForm.addEventListener('submit', (e) => {
 });
 
 logoutBtn.addEventListener('click', async () => {
+  clearInterval(state.pollTimer);
+  state.pollTimer = null;
   if (state.eventSource) state.eventSource.close();
   state.eventSource = null;
   state.authenticated = false;

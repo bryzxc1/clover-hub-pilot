@@ -765,15 +765,17 @@ export function createPilotServer(options = {}) {
     fs.createReadStream(fullPath).pipe(res);
   }
 
-  function openSse(res) {
+  function openSse(res, req = null) {
     res.writeHead(200, {
-      ...SECURITY_HEADERS,
+      ...securityHeadersFor(req),
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    res.write(': connected\n\n');
+    res.flushHeaders?.();
+    // 2KB padding comment forces Cloudflare / Nginx edge proxies to flush SSE chunks immediately
+    res.write(`: connected ${' '.repeat(2048)}\n\n`);
   }
 
   const server = http.createServer(async (req, res) => {
@@ -806,7 +808,7 @@ export function createPilotServer(options = {}) {
       }
 
       if (method === 'GET' && pathname === '/api/public/events') {
-        openSse(res);
+        openSse(res, req);
         publicStreams.add(res);
         sendSse(res, 'showcase', buildPublicShowcase());
         req.on('close', () => publicStreams.delete(res));
@@ -849,7 +851,7 @@ export function createPilotServer(options = {}) {
         }
 
         const viewerId = url.searchParams.get('viewerId') || crypto.randomUUID();
-        openSse(res);
+        openSse(res, req);
         const viewer = {
           id: viewerId,
           code: group.code,
@@ -1008,7 +1010,7 @@ export function createPilotServer(options = {}) {
         }
 
         if (method === 'GET' && pathname === '/api/admin/events') {
-          openSse(res);
+          openSse(res, req);
           adminStreams.add(res);
           sendSse(res, 'state', buildAdminState());
           req.on('close', () => adminStreams.delete(res));
@@ -1209,7 +1211,7 @@ export function createPilotServer(options = {}) {
         }
 
         if (method === 'GET' && pathname === '/api/agent/events') {
-          openSse(res);
+          openSse(res, req);
           agentStreams.add(res);
           sendSse(res, 'demand', { demand: computeDemandMap(), serverNowMs: Date.now() });
           req.on('close', () => agentStreams.delete(res));
