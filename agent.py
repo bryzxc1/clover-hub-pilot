@@ -306,6 +306,26 @@ def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes
         if width <= 0 or height <= 0:
             return None
 
+        # When the window is in the foreground, grab its screen rect directly (zero PrintWindow flicker).
+        if win32gui.GetForegroundWindow() == hwnd:
+            grab = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
+            if HAS_CV2:
+                bgr = cv2.cvtColor(np.array(grab), cv2.COLOR_RGB2BGR)
+                out_w, out_h = bgr.shape[1], bgr.shape[0]
+                if max_width > 0 and out_w > max_width:
+                    ratio = max_width / float(out_w)
+                    out_w, out_h = max_width, max(1, int(out_h * ratio))
+                    bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(95, quality))])
+                if ok:
+                    return enc.tobytes(), "image/jpeg", out_w, out_h
+            if max_width > 0 and grab.width > max_width:
+                ratio = max_width / float(grab.width)
+                grab = grab.resize((max_width, max(1, int(grab.height * ratio))), Image.Resampling.BILINEAR)
+            buf = io.BytesIO()
+            grab.save(buf, format="JPEG", quality=max(45, min(95, quality)), optimize=False)
+            return buf.getvalue(), "image/jpeg", grab.width, grab.height
+
         hwnd_dc = win32gui.GetWindowDC(hwnd)
         mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
         save_dc = mfc_dc.CreateCompatibleDC()
@@ -313,9 +333,14 @@ def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes
         bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
         save_dc.SelectObject(bitmap)
 
+        # Only use PW_RENDERFULLCONTENT; never fall back to PrintWindow(..., 0) which sends WM_PRINT and flashes white.
         res = ctypes.windll.user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), PW_RENDERFULLCONTENT)
         if res != 1:
-            ctypes.windll.user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), 0)
+            win32gui.DeleteObject(bitmap.GetHandle())
+            save_dc.DeleteDC()
+            mfc_dc.DeleteDC()
+            win32gui.ReleaseDC(hwnd, hwnd_dc)
+            return None
 
         bmp_info = bitmap.GetInfo()
         bmp_bytes = bitmap.GetBitmapBits(True)
@@ -328,25 +353,10 @@ def capture_window_frame(hwnd: int, max_width: int, quality: int) -> tuple[bytes
 
         # Ultra-fast C++ OpenCV path (~2ms per frame -> smooth 30–60+ FPS!)
         if HAS_CV2:
-            arr = np.frombuffer(bmp_bytes, dtype=np.uint8).reshape((bm_h, bm_w, 4))
-            # Check black frame fallback ONLY if window is foreground
-            if arr[::16, ::16, :3].std() < 1.0 and win32gui.GetForegroundWindow() == hwnd:
-                grab = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
-                bgr = cv2.cvtColor(np.array(grab), cv2.COLOR_RGB2BGR)
-                out_w, out_h = bgr.shape[1], bgr.shape[0]
-                if max_width > 0 and out_w > max_width:
-                    ratio = max_width / float(out_w)
-                    out_w, out_h = max_width, max(1, int(out_h * ratio))
-                    bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-                ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), max(45, min(95, quality))])
-                if ok:
-                    return enc.tobytes(), "image/jpeg", out_w, out_h
             return encode_fast_jpeg_bgrx(bmp_bytes, bm_w, bm_h, max_width, quality)
 
         # Fallback Pillow path
         img = Image.frombuffer("RGB", (bm_w, bm_h), bmp_bytes, "raw", "BGRX", 0, 1)
-        if max(ImageStat.Stat(img).stddev) < 1.0 and win32gui.GetForegroundWindow() == hwnd:
-            img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
         if max_width > 0 and img.width > max_width:
             ratio = max_width / float(img.width)
             img = img.resize((max_width, max(1, int(img.height * ratio))), Image.Resampling.BILINEAR)
