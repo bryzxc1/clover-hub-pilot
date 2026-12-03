@@ -71,6 +71,23 @@ export function formatClock(totalSeconds) {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatEndDateTime(endsAtMs) {
+  if (!endsAtMs) return '';
+  return new Date(endsAtMs).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export function toDateTimeLocalValue(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function formatRelativeTime(timestampMs, nowMs = Date.now()) {
   if (!timestampMs) return 'Waiting for snapshot…';
   const diffSec = Math.max(0, Math.round((nowMs - timestampMs) / 1000));

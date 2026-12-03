@@ -1,9 +1,11 @@
 import {
   createIcon,
   formatClock,
+  formatEndDateTime,
   initAriaValidation,
   initThemeToggle,
   showToast,
+  toDateTimeLocalValue,
 } from '/shared.mjs';
 
 initThemeToggle();
@@ -59,8 +61,15 @@ const linkSelectOnlineBtn = document.getElementById('link-select-online-btn');
 const linkUnselectAllBtn = document.getElementById('link-unselect-all-btn');
 const cancelLinkBtn = document.getElementById('cancel-link-btn');
 
+const editEndDialog = document.getElementById('edit-end-dialog');
+const editEndForm = document.getElementById('edit-end-form');
+const editEndName = document.getElementById('edit-end-name');
+const editEndsAtInput = document.getElementById('edit-ends-at-input');
+const cancelEditEndBtn = document.getElementById('cancel-edit-end-btn');
+
 const groupMorePopover = document.getElementById('group-more-popover');
-const moreAdd60Btn = document.getElementById('more-add60-btn');
+const moreEditEndBtn = document.getElementById('more-edit-end-btn');
+const moreAdd1dBtn = document.getElementById('more-add1d-btn');
 const moreRotateBtn = document.getElementById('more-rotate-btn');
 const moreCompleteBtn = document.getElementById('more-complete-btn');
 const moreDeleteBtn = document.getElementById('more-delete-btn');
@@ -136,6 +145,10 @@ function makeDot(variant) {
 }
 
 function liveRemaining(group) {
+  if (group.status === 'COMPLETED') return 0;
+  if (group.endsAt) {
+    return Math.max(0, Math.floor((group.endsAt - Date.now()) / 1000));
+  }
   if (group.status !== 'RUNNING') return Math.max(0, group.remainingSec);
   const elapsed = Math.max(0, Math.floor((Date.now() - state.syncAtMs) / 1000));
   return Math.max(0, group.remainingSec - elapsed);
@@ -334,16 +347,53 @@ function hideMorePopover() {
   }
 }
 
-moreAdd60Btn.addEventListener('click', async () => {
+moreEditEndBtn.addEventListener('click', () => {
+  const g = state.data?.groups.find((x) => x.id === state.moreGroupId);
+  hideMorePopover();
+  if (!g) return;
+  state.editingEndGroupId = g.id;
+  editEndName.textContent = `${g.clientName} (${g.code})`;
+  const baseMs = g.endsAt && g.endsAt > Date.now() ? g.endsAt : Date.now() + 24 * 3600_000;
+  editEndsAtInput.value = toDateTimeLocalValue(baseMs);
+  editEndDialog.showModal();
+});
+
+cancelEditEndBtn.addEventListener('click', () => editEndDialog.close());
+editEndDialog.addEventListener('close', () => {
+  editEndDialog.returnValue = '';
+  state.editingEndGroupId = null;
+});
+
+editEndForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!state.editingEndGroupId) return;
+  const parsed = new Date(editEndsAtInput.value).getTime();
+  if (!Number.isFinite(parsed)) {
+    showToast('Please choose a valid date and time.');
+    return;
+  }
+  try {
+    await api(`/api/admin/groups/${encodeURIComponent(state.editingEndGroupId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ endsAt: parsed }),
+    });
+    editEndDialog.close();
+    showToast('Updated session end date & time.');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+moreAdd1dBtn.addEventListener('click', async () => {
   const g = state.data?.groups.find((x) => x.id === state.moreGroupId);
   hideMorePopover();
   if (!g) return;
   try {
     await api(`/api/admin/groups/${encodeURIComponent(g.id)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ addMinutes: 60 }),
+      body: JSON.stringify({ addMinutes: 1440 }),
     });
-    showToast(`Added +60 minutes to ${g.clientName}`);
+    showToast(`Added +1 Day (24h) to ${g.clientName}`);
   } catch (err) {
     showToast(err.message);
   }
@@ -492,14 +542,24 @@ function renderGroups(force = false) {
     codeRow.append(codeChip, copyCodeBtn, copyLinkBtn);
     left.append(codeRow);
 
+    const timerWrap = document.createElement('div');
+    timerWrap.className = 'stack-sm';
+    timerWrap.style.justifyItems = 'end';
     const timerPill = document.createElement('div');
     timerPill.className = 'timer-pill-lg';
     const clockEl = document.createElement('output');
     clockEl.setAttribute('data-group-clock', g.id);
     clockEl.textContent = formatClock(liveRemaining(g));
     timerPill.append(createIcon('clock'), clockEl);
+    timerWrap.append(timerPill);
+    if (g.endsAt) {
+      const endLabel = document.createElement('span');
+      endLabel.className = 'frame-meta';
+      endLabel.textContent = g.status === 'COMPLETED' ? `Ended ${formatEndDateTime(g.endsAt)}` : `Ends ${formatEndDateTime(g.endsAt)}`;
+      timerWrap.append(endLabel);
+    }
 
-    head.append(left, timerPill);
+    head.append(left, timerWrap);
 
     // Linked accounts summary
     const linkedSummary = document.createElement('div');
@@ -522,25 +582,6 @@ function renderGroups(force = false) {
     linkBtn.append(createIcon('monitor'), document.createTextNode(`Link Accounts (${linked.length})`));
     linkBtn.addEventListener('click', () => openLinkDialog(g));
 
-    const toggleTimerBtn = document.createElement('button');
-    toggleTimerBtn.type = 'button';
-    toggleTimerBtn.className = 'btn btn-sm';
-    toggleTimerBtn.append(
-      createIcon(g.status === 'RUNNING' ? 'pause' : 'play'),
-      document.createTextNode(g.status === 'RUNNING' ? 'Pause' : 'Resume')
-    );
-    toggleTimerBtn.disabled = g.status === 'COMPLETED';
-    toggleTimerBtn.addEventListener('click', async () => {
-      try {
-        await api(`/api/admin/groups/${encodeURIComponent(g.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ action: g.status === 'RUNNING' ? 'pause' : 'resume' }),
-        });
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-
     const add30Btn = document.createElement('button');
     add30Btn.type = 'button';
     add30Btn.className = 'btn btn-sm';
@@ -557,7 +598,7 @@ function renderGroups(force = false) {
       }
     });
 
-    primaryGroup.append(linkBtn, toggleTimerBtn, add30Btn);
+    primaryGroup.append(linkBtn, add30Btn);
 
     const secondaryGroup = document.createElement('div');
     secondaryGroup.className = 'row-actions';
@@ -685,9 +726,20 @@ function openLinkDialog(group) {
   linkDialog.showModal();
 }
 
+const endsAtInput = document.getElementById('ends-at-input');
+
+document.querySelectorAll('.preset-end-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const hours = Number(btn.dataset.hours) || 24;
+    endsAtInput.value = toDateTimeLocalValue(Date.now() + hours * 3600_000);
+  });
+});
+
 openCreateBtn.addEventListener('click', () => {
   createForm.reset();
-  document.getElementById('duration-input').value = '120';
+  const nowMs = Date.now();
+  endsAtInput.min = toDateTimeLocalValue(nowMs + 60_000);
+  endsAtInput.value = toDateTimeLocalValue(nowMs + 24 * 3600_000);
   state.createCheckedIds = new Set();
   createPickerSearch.value = '';
   populateInstancePicker(createInstancesPicker, state.createCheckedIds, '', null, createDialog);
@@ -742,15 +794,18 @@ createForm.addEventListener('submit', async (e) => {
     return;
   }
   const clientName = document.getElementById('client-name-input').value.trim();
-  const durationMinutes = Number(document.getElementById('duration-input').value);
+  const endsAt = new Date(endsAtInput.value).getTime();
+  if (!Number.isFinite(endsAt) || endsAt <= Date.now() + 30_000) {
+    showToast('End date & time must be in the future.');
+    return;
+  }
   const notes = document.getElementById('notes-input').value.trim();
-  const startPaused = document.getElementById('start-paused-input').checked;
   const instanceIds = [...state.createCheckedIds];
 
   try {
     const res = await api('/api/admin/groups', {
       method: 'POST',
-      body: JSON.stringify({ clientName, durationMinutes, notes, startPaused, instanceIds }),
+      body: JSON.stringify({ clientName, endsAt, notes, instanceIds }),
     });
     createDialog.close();
     showToast(`Created group! Code: ${res.code}`);

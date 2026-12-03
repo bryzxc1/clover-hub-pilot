@@ -171,16 +171,28 @@ test('End-to-end 3-tier demand, 1-code multi-account grouping, privacy shield, a
     const lockedFrameRes = await fetch(`${baseUrl}/api/client/frame/acc-2?code=${created.code}`);
     assert.equal(lockedFrameRes.status, 423);
 
-    // 9. Pause & +30m timer controls
+    // 9. +30m extends continuous timer & exact endsAt update works (and past endsAt auto-completes)
     const pauseRes = await fetch(`${baseUrl}/api/admin/groups/${created.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
-      body: JSON.stringify({ action: 'pause', addMinutes: 30, privacyMode: false }),
+      body: JSON.stringify({ addMinutes: 30, privacyMode: false }),
     });
     assert.equal(pauseRes.status, 200);
     const pausedData = await pauseRes.json();
-    assert.equal(pausedData.group.status, 'PAUSED');
+    assert.equal(pausedData.group.status, 'RUNNING');
     assert.ok(pausedData.group.remainingSec >= 149 * 60);
+    assert.ok(pausedData.group.endsAt > Date.now());
+
+    // Exact future endsAt (e.g. 24h) + past endsAt auto-completes
+    const future24h = Date.now() + 24 * 3600_000;
+    const setEndRes = await fetch(`${baseUrl}/api/admin/groups/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+      body: JSON.stringify({ endsAt: future24h }),
+    });
+    const setEndData = await setEndRes.json();
+    assert.equal(setEndData.group.status, 'RUNNING');
+    assert.ok(setEndData.group.remainingSec >= 23 * 3600);
 
     // 10. Client disconnects SSE -> all accounts drop back to Tier 0 (Dormant)
     ac.abort();

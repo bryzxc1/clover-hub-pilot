@@ -1,6 +1,7 @@
 import {
   createIcon,
   formatClock,
+  formatEndDateTime,
   formatRelativeTime,
   initAriaValidation,
   initThemeToggle,
@@ -77,6 +78,7 @@ const state = {
   group: null,
   syncRemainingSec: 0,
   syncAtMs: Date.now(),
+  serverOffsetMs: 0,
   eventSource: null,
   publicEventSource: null,
   lastPublicSseAt: 0,
@@ -356,6 +358,11 @@ function attachCardDragReorder(cardEl, gripBtn, instId) {
 // ---------------- TIMER & LIVE FPS DISPLAY ----------------
 function currentRemainingSec() {
   if (!state.group) return 0;
+  if (state.group.status === 'COMPLETED') return 0;
+  if (state.group.endsAt) {
+    const serverNow = Date.now() + state.serverOffsetMs;
+    return Math.max(0, Math.floor((state.group.endsAt - serverNow) / 1000));
+  }
   if (state.group.status !== 'RUNNING') return Math.max(0, state.syncRemainingSec);
   const elapsed = Math.max(0, Math.floor((Date.now() - state.syncAtMs) / 1000));
   return Math.max(0, state.syncRemainingSec - elapsed);
@@ -504,11 +511,16 @@ async function syncViewerMode() {
 
 function updateSubtitleText() {
   if (!state.group) return;
+  const endText = state.group.endsAt
+    ? state.group.status === 'COMPLETED'
+      ? ` · Ended ${formatEndDateTime(state.group.endsAt)}`
+      : ` · Ends ${formatEndDateTime(state.group.endsAt)}`
+    : '';
   const targetId = activeLiveTargetId();
   if (targetId) {
-    sessionSubtitle.textContent = `${state.group.clientName} · Live Focus (${state.fps} FPS target)`;
+    sessionSubtitle.textContent = `${state.group.clientName}${endText} · Live Focus (${state.fps} FPS target)`;
   } else {
-    sessionSubtitle.textContent = `${state.group.clientName} · Target ${state.fps} FPS · Drag any card corner to resize · Drag 6-dot grip to move`;
+    sessionSubtitle.textContent = `${state.group.clientName}${endText} · Target ${state.fps} FPS · Drag corner to resize`;
   }
 }
 
@@ -764,6 +776,9 @@ function renderDashboard(group) {
   state.group = group;
   state.syncRemainingSec = group.remainingSec;
   state.syncAtMs = Date.now();
+  if (group.serverNowMs) {
+    state.serverOffsetMs = group.serverNowMs - Date.now();
+  }
 
   entryView.classList.add('hidden');
   dashboardView.classList.remove('hidden');

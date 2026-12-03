@@ -204,10 +204,17 @@
       </div>
 
       <div class="field">
-        <label for="duration-input">Pilot Duration (Minutes)</label>
-        <span id="duration-hint" class="hint">Example: 60 for 1 hour, 180 for 3 hours</span>
-        <input id="duration-input" type="number" class="input" required min="1" max="43200" value="120" aria-describedby="duration-hint" data-error="duration-error">
-        <div id="duration-error" class="error-msg">Enter a valid duration between 1 and 43,200 minutes.</div>
+        <label for="ends-at-input">Session End Date &amp; Time (Continuous Timer)</label>
+        <span id="duration-hint" class="hint">Runs continuously until this exact date &amp; time (even if PC turns off).</span>
+        <div class="row-actions">
+          <button type="button" class="btn btn-sm preset-end-btn" data-hours="24">1 Day (24h)</button>
+          <button type="button" class="btn btn-sm preset-end-btn" data-hours="48">2 Days</button>
+          <button type="button" class="btn btn-sm preset-end-btn" data-hours="60">60 Hours</button>
+          <button type="button" class="btn btn-sm preset-end-btn" data-hours="72">3 Days</button>
+          <button type="button" class="btn btn-sm preset-end-btn" data-hours="168">7 Days</button>
+        </div>
+        <input id="ends-at-input" type="datetime-local" class="input" required aria-describedby="duration-hint" data-error="duration-error">
+        <div id="duration-error" class="error-msg">Pick a future end date and time.</div>
       </div>
 
       <div class="field">
@@ -225,11 +232,6 @@
         </div>
         <ul id="create-instances-picker" class="checkbox-list"></ul>
       </fieldset>
-
-      <label class="checkbox-row">
-        <input id="start-paused-input" type="checkbox">
-        <span>Start timer paused (resume once accounts are in-game)</span>
-      </label>
 
       <div class="row-actions row-end">
         <button type="button" id="cancel-create-btn" class="btn">Cancel</button>
@@ -262,11 +264,35 @@
     </form>
   </dialog>
 
+  <!-- Modal Dialog: Edit Exact End Date & Time -->
+  <dialog id="edit-end-dialog" class="dialog-sm" closedby="any" aria-labelledby="edit-end-title">
+    <div class="dialog-header">
+      <h1 id="edit-end-title">Set Session End Date &amp; Time</h1>
+      <form method="dialog">
+        <button type="submit" value="cancel" class="btn btn-sm">Close</button>
+      </form>
+    </div>
+    <form id="edit-end-form" class="dialog-body">
+      <p class="subtitle">Update when <strong id="edit-end-name"></strong> automatically ends:</p>
+      <div class="field">
+        <label for="edit-ends-at-input">End Date &amp; Time</label>
+        <input id="edit-ends-at-input" type="datetime-local" class="input" required>
+      </div>
+      <div class="row-actions row-end">
+        <button type="button" id="cancel-edit-end-btn" class="btn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save End Time</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Shared Overflow Menu Popover for Destructive/Secondary Group Actions -->
   <div id="group-more-popover" class="menu-popover" popover="auto">
     <ul class="menu-popover-list">
       <li>
-        <button type="button" id="more-add60-btn" class="btn btn-ghost btn-sm">Add +60 Minutes</button>
+        <button type="button" id="more-edit-end-btn" class="btn btn-ghost btn-sm">Edit End Date &amp; Time</button>
+      </li>
+      <li>
+        <button type="button" id="more-add1d-btn" class="btn btn-ghost btn-sm">Add +1 Day (24h)</button>
       </li>
       <li>
         <button type="button" id="more-rotate-btn" class="btn btn-ghost btn-sm">Rotate Access Code</button>

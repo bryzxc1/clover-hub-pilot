@@ -22,6 +22,9 @@ export function generateAccessCode() {
 export function computeRemainingSec(group, nowMs = Date.now()) {
   if (!group) return 0;
   if (group.status === 'COMPLETED') return 0;
+  if (group.ends_at) {
+    return Math.max(0, Math.floor((Number(group.ends_at) - nowMs) / 1000));
+  }
   if (group.status === 'PAUSED') return Math.max(0, Math.floor(group.remaining_sec));
   if (group.status === 'RUNNING' && group.last_resumed_at) {
     const elapsed = Math.max(0, Math.floor((nowMs - group.last_resumed_at) / 1000));
@@ -130,6 +133,7 @@ export function createPilotServer(options = {}) {
       duration_sec INTEGER NOT NULL,
       remaining_sec INTEGER NOT NULL,
       last_resumed_at INTEGER,
+      ends_at INTEGER,
       privacy_mode INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
@@ -158,6 +162,7 @@ export function createPilotServer(options = {}) {
 
   // Non-destructive migration for existing local SQLite databases
   for (const alter of [
+    'ALTER TABLE groups ADD COLUMN ends_at INTEGER',
     'ALTER TABLE instances ADD COLUMN agent_id TEXT',
     "ALTER TABLE instances ADD COLUMN machine_id TEXT NOT NULL DEFAULT 'PC-1'",
     'ALTER TABLE instances ADD COLUMN account_key TEXT',
@@ -170,6 +175,7 @@ export function createPilotServer(options = {}) {
     }
   }
   db.exec('UPDATE instances SET agent_id = id WHERE agent_id IS NULL');
+  db.exec("UPDATE groups SET ends_at = last_resumed_at + (remaining_sec * 1000) WHERE ends_at IS NULL AND status = 'RUNNING' AND last_resumed_at IS NOT NULL");
 
   const INVALID_WINDOW_PATTERNS = [
     'windowsterminal.exe',
@@ -301,6 +307,7 @@ export function createPilotServer(options = {}) {
       status,
       durationSec: group.duration_sec,
       remainingSec,
+      endsAt: group.ends_at || (group.last_resumed_at ? group.last_resumed_at + remainingSec * 1000 : null),
       privacyMode: groupMasked,
       serverNowMs: nowMs,
       instances,
@@ -414,6 +421,7 @@ export function createPilotServer(options = {}) {
         status: effectiveStatus(g, nowMs),
         durationSec: g.duration_sec,
         remainingSec: computeRemainingSec(g, nowMs),
+        endsAt: g.ends_at || null,
         privacyMode: Boolean(g.privacy_mode),
         createdAt: g.created_at,
         viewersOnline: vs.count,
@@ -1091,25 +1099,39 @@ export function createPilotServer(options = {}) {
         if (method === 'POST' && pathname === '/api/admin/groups') {
           const body = await readJson(req);
           const clientName = String(body.clientName || '').trim();
-          const durationMinutes = Number(body.durationMinutes);
           if (!clientName || clientName.length > 80) {
             return sendJson(res, 400, { error: 'Client name is required (max 80 characters).' });
           }
-          if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 43_200) {
-            return sendJson(res, 400, { error: 'Duration must be between 1 and 43,200 minutes.' });
-          }
           const now = Date.now();
+          let endsAt = null;
+          let durationSec = 0;
+
+          if (body.endsAt !== undefined && body.endsAt !== null && body.endsAt !== '') {
+            const parsedEndsAt = typeof body.endsAt === 'number' ? body.endsAt : Date.parse(String(body.endsAt));
+            if (!Number.isFinite(parsedEndsAt) || parsedEndsAt <= now + 30_000) {
+              return sendJson(res, 400, { error: 'End date & time must be in the future.' });
+            }
+            endsAt = Math.round(parsedEndsAt);
+            durationSec = Math.max(60, Math.round((endsAt - now) / 1000));
+          } else {
+            const durationMinutes = Number(body.durationMinutes);
+            if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes > 129_600) {
+              return sendJson(res, 400, { error: 'Duration must be between 1 and 129,600 minutes (90 days).' });
+            }
+            durationSec = Math.round(durationMinutes * 60);
+            endsAt = now + durationSec * 1000;
+          }
+
           const id = crypto.randomUUID();
           let code = generateAccessCode();
           while (getGroupByCode(code)) code = generateAccessCode();
-          const durationSec = Math.round(durationMinutes * 60);
-          const startPaused = Boolean(body.startPaused);
           const notes = String(body.notes || '').trim().slice(0, 300);
 
+          // Continuous non-pausable session from creation until exact endsAt
           db.prepare(`
-            INSERT INTO groups (id, code, client_name, notes, status, duration_sec, remaining_sec, last_resumed_at, privacy_mode, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-          `).run(id, code, clientName, notes, startPaused ? 'PAUSED' : 'RUNNING', durationSec, durationSec, startPaused ? null : now, now);
+            INSERT INTO groups (id, code, client_name, notes, status, duration_sec, remaining_sec, last_resumed_at, ends_at, privacy_mode, created_at)
+            VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?, ?, 0, ?)
+          `).run(id, code, clientName, notes, durationSec, durationSec, now, endsAt, now);
 
           if (Array.isArray(body.instanceIds) && body.instanceIds.length > 0) {
             // Exclusive assignment lock: only assign unassigned windows (never steal from another client group!)
@@ -1142,6 +1164,7 @@ export function createPilotServer(options = {}) {
             let remainingSec = computeRemainingSec(group, now);
             let durationSec = group.duration_sec;
             let lastResumedAt = group.last_resumed_at;
+            let endsAt = group.ends_at || (group.last_resumed_at ? group.last_resumed_at + remainingSec * 1000 : now + remainingSec * 1000);
             let clientName = group.client_name;
             let notes = group.notes;
             let privacyMode = group.privacy_mode;
@@ -1156,30 +1179,41 @@ export function createPilotServer(options = {}) {
             if (typeof body.privacyMode === 'boolean') {
               privacyMode = body.privacyMode ? 1 : 0;
             }
-            if (typeof body.addMinutes === 'number' && Number.isFinite(body.addMinutes) && body.addMinutes !== 0) {
-              const deltaSec = Math.round(body.addMinutes * 60);
-              remainingSec = Math.max(0, remainingSec + deltaSec);
-              if (deltaSec > 0) durationSec += deltaSec;
-              if (remainingSec === 0) {
+            if (body.endsAt !== undefined && body.endsAt !== null && body.endsAt !== '') {
+              const parsedEndsAt = typeof body.endsAt === 'number' ? body.endsAt : Date.parse(String(body.endsAt));
+              if (!Number.isFinite(parsedEndsAt)) {
+                return sendJson(res, 400, { error: 'Invalid end date & time.' });
+              }
+              endsAt = Math.round(parsedEndsAt);
+              if (endsAt <= now) {
                 status = 'COMPLETED';
+                remainingSec = 0;
                 lastResumedAt = null;
-              } else if (status === 'RUNNING') {
-                lastResumedAt = now;
-              } else if (status === 'COMPLETED' && remainingSec > 0) {
-                // Auto-resume when pilot extends time on an ended session so client screens go live immediately
+              } else {
                 status = 'RUNNING';
+                remainingSec = Math.max(1, Math.floor((endsAt - now) / 1000));
+                durationSec = Math.max(durationSec, remainingSec);
+                lastResumedAt = now;
+              }
+            } else if (typeof body.addMinutes === 'number' && Number.isFinite(body.addMinutes) && body.addMinutes !== 0) {
+              const deltaMs = Math.round(body.addMinutes * 60) * 1000;
+              const baseEnd = status === 'COMPLETED' ? now : Math.max(now, endsAt);
+              endsAt = baseEnd + deltaMs;
+              if (endsAt <= now) {
+                status = 'COMPLETED';
+                remainingSec = 0;
+                lastResumedAt = null;
+              } else {
+                status = 'RUNNING';
+                remainingSec = Math.max(1, Math.floor((endsAt - now) / 1000));
+                if (deltaMs > 0) durationSec += Math.round(deltaMs / 1000);
                 lastResumedAt = now;
               }
             }
-            if (body.action === 'pause' && status === 'RUNNING') {
-              status = 'PAUSED';
-              lastResumedAt = null;
-            } else if (body.action === 'resume' && remainingSec > 0) {
-              status = 'RUNNING';
-              lastResumedAt = now;
-            } else if (body.action === 'complete') {
+            if (body.action === 'complete') {
               status = 'COMPLETED';
               remainingSec = 0;
+              endsAt = now;
               lastResumedAt = null;
             } else if (body.action === 'regenerate_code') {
               code = generateAccessCode();
@@ -1188,9 +1222,9 @@ export function createPilotServer(options = {}) {
 
             db.prepare(`
               UPDATE groups
-              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, privacy_mode = ?
+              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, ends_at = ?, privacy_mode = ?
               WHERE id = ?
-            `).run(code, clientName, notes, status, durationSec, remainingSec, lastResumedAt, privacyMode, groupId);
+            `).run(code, clientName, notes, status, durationSec, remainingSec, lastResumedAt, endsAt, privacyMode, groupId);
 
             if (Array.isArray(body.instanceIds)) {
               const desired = new Set(body.instanceIds.map(String));
