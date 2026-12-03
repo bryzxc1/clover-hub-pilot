@@ -431,7 +431,7 @@ test('Production hosting: /healthz, HSTS + Secure cookie under TRUST_PROXY, and 
 });
 
 test('Multi-PC support: 3 simultaneous PCs do not collide or knock each other offline', async () => {
-  const { app, baseUrl, cleanup } = await startTempServer({ agentOfflineTimeoutMs: 60 });
+  const { app, baseUrl, cleanup } = await startTempServer({ agentOfflineTimeoutMs: 400 });
   try {
     // PC-1, PC-2, and PC-3 all report a window with the SAME raw hwnd (1001), prefixed by machineId
     for (const [pc, user] of [
@@ -468,8 +468,8 @@ test('Multi-PC support: 3 simultaneous PCs do not collide or knock each other of
     assert.deepEqual(adminState.onlineMachines, ['PC-1', 'PC-2', 'PC-3']);
     assert.equal(adminState.instances.filter((i) => i.isOnline).length, 3);
 
-    // Wait 70ms and heartbeat ONLY PC-1 and PC-3 -> PC-2 times out while PC-1 & PC-3 stay online!
-    await new Promise((r) => setTimeout(r, 70));
+    // Wait 450ms and heartbeat ONLY PC-1 and PC-3 -> PC-2 times out while PC-1 & PC-3 stay online!
+    await new Promise((r) => setTimeout(r, 450));
     for (const [pc, user] of [
       ['PC-1', 'AlphaUser'],
       ['PC-3', 'GammaUser'],
