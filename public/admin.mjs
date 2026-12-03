@@ -154,9 +154,10 @@ function renderStats() {
 }
 
 function formatInstanceDisplay(inst) {
+  const pcTag = inst.machineId ? `[${inst.machineId}] ` : '';
   const userSuffix = inst.accountUsername ? ` (${inst.accountUsername})` : '';
   const baseTitle = inst.label && inst.label !== inst.accountUsername ? inst.label : 'Roblox';
-  return `${baseTitle} — ${inst.processName}${userSuffix}`;
+  return `${pcTag}${baseTitle} — ${inst.processName}${userSuffix}`;
 }
 
 function renderInstances(force = false) {
@@ -169,12 +170,14 @@ function renderInstances(force = false) {
 
   const filtered = state.data.instances.filter((inst) => {
     if (!query) return true;
-    return `${inst.label} ${inst.accountUsername || ''} ${inst.windowTitle} ${inst.processName}`.toLowerCase().includes(query);
+    return `${inst.machineId || ''} ${inst.label} ${inst.accountUsername || ''} ${inst.windowTitle} ${inst.processName}`
+      .toLowerCase()
+      .includes(query);
   });
 
   const sig = JSON.stringify([
     query,
-    filtered.map((i) => [i.id, i.label, i.accountUsername, i.groupId, i.isOnline, i.privacyMode, i.demandTier]),
+    filtered.map((i) => [i.id, i.machineId, i.label, i.accountUsername, i.groupId, i.isOnline, i.privacyMode, i.demandTier]),
     state.data.groups.map((g) => [g.id, g.clientName]),
   ]);
   if (!force && sig === state.lastInstancesSig) return;
@@ -197,7 +200,7 @@ function renderInstances(force = false) {
     strong.textContent = inst.accountUsername ? `${inst.label} (${inst.accountUsername})` : inst.label;
     const sub = document.createElement('div');
     sub.className = 'frame-meta';
-    sub.textContent = `${inst.processName} · ${inst.windowTitle}`;
+    sub.textContent = `${inst.machineId || 'PC-1'} · ${inst.processName} · ${inst.windowTitle}`;
     titleWrap.append(strong, sub);
 
     const statusBadge = document.createElement('span');
@@ -577,10 +580,14 @@ function renderGroups(force = false) {
 function renderState(data) {
   state.data = data;
   state.syncAtMs = Date.now();
-  agentStatusBadge.replaceChildren(
-    makeDot(data.agentOnline ? 'online' : 'off'),
-    document.createTextNode(data.agentOnline ? 'PC Agent Online' : 'PC Agent Offline')
-  );
+  const machines = data.onlineMachines || [];
+  const agentLabel =
+    machines.length > 1
+      ? `${machines.length} PCs Online (${machines.join(', ')})`
+      : machines.length === 1
+        ? `PC Online (${machines[0]})`
+        : 'PC Agent Offline';
+  agentStatusBadge.replaceChildren(makeDot(data.agentOnline ? 'online' : 'off'), document.createTextNode(agentLabel));
   agentStatusBadge.className = data.agentOnline ? 'badge badge-running' : 'badge badge-offline';
   renderStats();
   renderInstances();
@@ -606,7 +613,9 @@ function populateInstancePicker(listEl, checkedSet, searchQuery = '', targetGrou
   );
   const instances = visiblePool.filter((inst) => {
     if (!q) return true;
-    return `${inst.label} ${inst.accountUsername || ''} ${inst.windowTitle} ${inst.processName}`.toLowerCase().includes(q);
+    return `${inst.machineId || ''} ${inst.label} ${inst.accountUsername || ''} ${inst.windowTitle} ${inst.processName}`
+      .toLowerCase()
+      .includes(q);
   });
 
   if (dialogEl) updatePickerSaveLabel(dialogEl, checkedSet.size);

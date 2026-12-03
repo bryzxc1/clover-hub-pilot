@@ -137,6 +137,7 @@ export function createPilotServer(options = {}) {
     CREATE TABLE IF NOT EXISTS instances (
       id TEXT PRIMARY KEY,
       agent_id TEXT,
+      machine_id TEXT NOT NULL DEFAULT 'PC-1',
       account_key TEXT,
       account_username TEXT,
       hwnd INTEGER,
@@ -158,6 +159,7 @@ export function createPilotServer(options = {}) {
   // Non-destructive migration for existing local SQLite databases
   for (const alter of [
     'ALTER TABLE instances ADD COLUMN agent_id TEXT',
+    "ALTER TABLE instances ADD COLUMN machine_id TEXT NOT NULL DEFAULT 'PC-1'",
     'ALTER TABLE instances ADD COLUMN account_key TEXT',
     'ALTER TABLE instances ADD COLUMN account_username TEXT',
   ]) {
@@ -214,7 +216,7 @@ export function createPilotServer(options = {}) {
   const agentStreams = new Set(); // Set<http.ServerResponse>
   const publicStreams = new Set(); // Set<http.ServerResponse> for instant header counter & 6x6 showcase updates
   const rateLimits = new Map(); // key -> { count, resetAt }
-  let agentLastHeartbeatAt = 0;
+  const agentHeartbeats = new Map(); // machineId -> lastHeartbeatAt (supports 3+ simultaneous Pilot PCs!)
 
   if (startupFramesGuard) purgeInvalidAndStaleInstances();
 
@@ -384,6 +386,14 @@ export function createPilotServer(options = {}) {
     return demand;
   }
 
+  function getOnlineMachines(nowMs = Date.now()) {
+    const online = [];
+    for (const [mid, ts] of agentHeartbeats.entries()) {
+      if (nowMs - ts < AGENT_OFFLINE_TIMEOUT_MS) online.push(mid);
+    }
+    return online.sort();
+  }
+
   function buildAdminState(nowMs = Date.now()) {
     const demand = computeDemandMap(nowMs);
     const viewerSummary = new Map(); // groupId -> { count, liveCount }
@@ -416,6 +426,7 @@ export function createPilotServer(options = {}) {
       return {
         id: inst.id,
         agentId: agentKey,
+        machineId: inst.machine_id || 'PC-1',
         accountKey: inst.account_key || null,
         accountUsername: inst.account_username || null,
         hwnd: inst.hwnd,
@@ -432,10 +443,11 @@ export function createPilotServer(options = {}) {
       };
     });
 
+    const onlineMachines = getOnlineMachines(nowMs);
     return {
       serverNowMs: nowMs,
-      agentOnline: agentLastHeartbeatAt > 0 && nowMs - agentLastHeartbeatAt < 20_000,
-      agentLastHeartbeatAt: agentLastHeartbeatAt || null,
+      agentOnline: onlineMachines.length > 0,
+      onlineMachines,
       groups,
       instances,
     };
@@ -497,7 +509,7 @@ export function createPilotServer(options = {}) {
 
     return {
       serverNowMs: nowMs,
-      agentOnline: agentLastHeartbeatAt > 0 && nowMs - agentLastHeartbeatAt < 20_000,
+      agentOnline: getOnlineMachines(nowMs).length > 0,
       activeClients,
       totalClients: groups.length,
       runningInstances: onlineInstances.length,
@@ -605,15 +617,22 @@ export function createPilotServer(options = {}) {
   }
 
   function checkAgentOfflineCleanup(now = Date.now()) {
-    if (agentLastHeartbeatAt <= 0 || now - agentLastHeartbeatAt <= AGENT_OFFLINE_TIMEOUT_MS) return false;
-    const onlineRows = db.prepare('SELECT id, group_id FROM instances WHERE is_online = 1').all();
-    if (!onlineRows.length) return false;
+    let anyTimedOut = false;
     const affected = new Set();
-    db.prepare('UPDATE instances SET is_online = 0 WHERE is_online = 1').run();
-    for (const row of onlineRows) {
-      closeMjpegForInstance(row.id);
-      if (row.group_id) affected.add(row.group_id);
+    for (const [mid, ts] of agentHeartbeats.entries()) {
+      if (now - ts <= AGENT_OFFLINE_TIMEOUT_MS) continue;
+      const onlineRows = db.prepare('SELECT id, group_id FROM instances WHERE is_online = 1 AND machine_id = ?').all(mid);
+      if (onlineRows.length > 0) {
+        db.prepare('UPDATE instances SET is_online = 0 WHERE is_online = 1 AND machine_id = ?').run(mid);
+        for (const row of onlineRows) {
+          closeMjpegForInstance(row.id);
+          if (row.group_id) affected.add(row.group_id);
+        }
+        anyTimedOut = true;
+      }
+      agentHeartbeats.delete(mid);
     }
+    if (!anyTimedOut) return false;
     purgeInvalidAndStaleInstances();
     for (const gid of affected) broadcastGroupUpdate(gid);
     broadcastAdminState();
@@ -654,10 +673,7 @@ export function createPilotServer(options = {}) {
       broadcastAgentDemand();
       broadcastAdminState();
     } else if (!changed && adminStreams.size > 0) {
-      // keep agentOnline fresh
-      if (agentLastHeartbeatAt > 0 && now - agentLastHeartbeatAt >= 20_000 && now - agentLastHeartbeatAt < 35_000) {
-        broadcastAdminState();
-      }
+      // periodic sync when needed
     }
   }, 10_000);
   housekeepingTimer.unref();
@@ -776,7 +792,8 @@ export function createPilotServer(options = {}) {
           {
             ok: true,
             uptimeSec: Math.floor((now - startedAtMs) / 1000),
-            agentOnline: agentLastHeartbeatAt > 0 && now - agentLastHeartbeatAt < AGENT_OFFLINE_TIMEOUT_MS,
+            agentOnline: getOnlineMachines(now).length > 0,
+            onlineMachines: getOnlineMachines(now),
             serverNowMs: now,
           },
           {},
@@ -1206,8 +1223,12 @@ export function createPilotServer(options = {}) {
         if (method === 'POST' && pathname === '/api/agent/heartbeat') {
           const body = await readJson(req);
           const list = Array.isArray(body.instances) ? body.instances : [];
+          const machineId = String(body.machineId || req.headers['x-machine-id'] || 'PC-1')
+            .trim()
+            .replace(/[^A-Za-z0-9._-]/g, '-')
+            .slice(0, 40) || 'PC-1';
           const now = Date.now();
-          agentLastHeartbeatAt = now;
+          agentHeartbeats.set(machineId, now);
 
           const seenCanonicalIds = new Set();
           const affectedGroups = new Set();
@@ -1216,12 +1237,13 @@ export function createPilotServer(options = {}) {
             'SELECT * FROM instances WHERE account_key = ? AND is_online = 0 ORDER BY (group_id IS NOT NULL) DESC, last_seen_at DESC LIMIT 1'
           );
           const insertStmt = db.prepare(`
-            INSERT INTO instances (id, agent_id, account_key, account_username, hwnd, pid, process_name, window_title, label, group_id, privacy_mode, is_online, last_seen_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 1, ?)
+            INSERT INTO instances (id, agent_id, machine_id, account_key, account_username, hwnd, pid, process_name, window_title, label, group_id, privacy_mode, is_online, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 1, ?)
           `);
           const updateStmt = db.prepare(`
             UPDATE instances
             SET agent_id = ?,
+                machine_id = ?,
                 account_key = COALESCE(?, account_key),
                 account_username = COALESCE(?, account_username),
                 hwnd = ?,
@@ -1234,11 +1256,12 @@ export function createPilotServer(options = {}) {
             WHERE id = ?
           `);
 
-          // Pass 1: Match windows that already belong to an existing row (same hwnd/agent_id)
+          // Pass 1: Match windows that already belong to an existing row (same agent_id)
           const unmatched = [];
           for (const item of list) {
-            const agentId = String(item.id || '').trim();
-            if (!agentId) continue;
+            const rawId = String(item.id || '').trim();
+            if (!rawId) continue;
+            const agentId = rawId;
             const hwnd = Number.isFinite(Number(item.hwnd)) ? Number(item.hwnd) : null;
             const pid = Number.isFinite(Number(item.pid)) ? Number(item.pid) : null;
             const processName = String(item.processName || 'Unknown').slice(0, 80);
@@ -1246,13 +1269,11 @@ export function createPilotServer(options = {}) {
             const accountKey = item.accountKey ? String(item.accountKey).trim().slice(0, 80) : null;
             const accountUsername = item.accountUsername ? String(item.accountUsername).trim().slice(0, 40) : null;
 
-            // Ignore invalid/terminal/manager windows server-side too
             const hay = `${processName} ${windowTitle}`.toLowerCase();
             if (INVALID_WINDOW_PATTERNS.some((p) => hay.includes(p))) continue;
 
             const existing = findByAgentIdStmt.get(agentId, agentId);
             if (existing) {
-              // SECURITY: If the same HWND somehow logged into a DIFFERENT Roblox account, detach it from old group!
               if (existing.account_key && accountKey && existing.account_key !== accountKey && existing.group_id) {
                 const oldGid = existing.group_id;
                 db.prepare('UPDATE instances SET group_id = NULL, account_key = ?, account_username = ? WHERE id = ?').run(
@@ -1266,6 +1287,7 @@ export function createPilotServer(options = {}) {
               seenCanonicalIds.add(existing.id);
               updateStmt.run(
                 agentId,
+                machineId,
                 accountKey,
                 accountUsername,
                 hwnd,
@@ -1285,8 +1307,8 @@ export function createPilotServer(options = {}) {
             }
           }
 
-          // Mark missing online instances offline BEFORE Pass 2
-          const currentlyOnline = db.prepare('SELECT id, group_id FROM instances WHERE is_online = 1').all();
+          // Mark missing online instances offline STRICTLY for THIS machineId (never touches other PCs!)
+          const currentlyOnline = db.prepare('SELECT id, group_id FROM instances WHERE is_online = 1 AND machine_id = ?').all(machineId);
           const offlineStmt = db.prepare('UPDATE instances SET is_online = 0 WHERE id = ?');
           for (const row of currentlyOnline) {
             if (!seenCanonicalIds.has(row.id)) {
@@ -1295,7 +1317,7 @@ export function createPilotServer(options = {}) {
             }
           }
 
-          // Pass 2: STRICT Auto-Rebind ONLY on EXACT account_key match (NEVER binds a different Roblox account like Xayahh into BRY!)
+          // Pass 2: STRICT Auto-Rebind ONLY on EXACT account_key match (even across PCs if you move an account!)
           for (const item of unmatched) {
             let rebound = null;
             if (item.accountKey) {
@@ -1307,6 +1329,7 @@ export function createPilotServer(options = {}) {
               seenCanonicalIds.add(rebound.id);
               updateStmt.run(
                 item.agentId,
+                machineId,
                 item.accountKey,
                 item.accountUsername,
                 item.hwnd,
@@ -1325,6 +1348,7 @@ export function createPilotServer(options = {}) {
               insertStmt.run(
                 item.agentId,
                 item.agentId,
+                machineId,
                 item.accountKey,
                 item.accountUsername,
                 item.hwnd,
@@ -1337,14 +1361,13 @@ export function createPilotServer(options = {}) {
             }
           }
 
-          // Auto-delete any unlinked offline instances & invalid windows immediately so zero stale junk accumulates
           purgeInvalidAndStaleInstances();
 
           for (const gid of affectedGroups) {
             broadcastGroupUpdate(gid);
           }
           broadcastAdminState();
-          return sendJson(res, 200, { ok: true, demand: computeDemandMap(now), serverNowMs: now });
+          return sendJson(res, 200, { ok: true, machineId, demand: computeDemandMap(now), serverNowMs: now });
         }
 
         if (method === 'POST' && pathname.startsWith('/api/agent/frame/')) {

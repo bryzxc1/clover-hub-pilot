@@ -417,3 +417,79 @@ test('Production hosting: /healthz, HSTS + Secure cookie under TRUST_PROXY, and 
     await cleanup();
   }
 });
+
+test('Multi-PC support: 3 simultaneous PCs do not collide or knock each other offline', async () => {
+  const { app, baseUrl, cleanup } = await startTempServer({ agentOfflineTimeoutMs: 60 });
+  try {
+    // PC-1, PC-2, and PC-3 all report a window with the SAME raw hwnd (1001), prefixed by machineId
+    for (const [pc, user] of [
+      ['PC-1', 'AlphaUser'],
+      ['PC-2', 'BetaUser'],
+      ['PC-3', 'GammaUser'],
+    ]) {
+      const res = await fetch(`${baseUrl}/api/agent/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
+        body: JSON.stringify({
+          machineId: pc,
+          instances: [
+            {
+              id: `${pc}:win-1001`,
+              accountKey: `roblox:${pc}`,
+              accountUsername: user,
+              hwnd: 1001,
+              pid: 100,
+              processName: 'RobloxPlayerBeta.exe',
+              windowTitle: 'Roblox',
+              label: user,
+            },
+          ],
+        }),
+      });
+      assert.equal(res.status, 200);
+    }
+
+    // All 3 PCs & all 3 windows must be simultaneously online!
+    let adminState = await (
+      await fetch(`${baseUrl}/api/admin/state`, { headers: { 'X-Admin-Token': 'adm_test_secret_1234' } })
+    ).json();
+    assert.deepEqual(adminState.onlineMachines, ['PC-1', 'PC-2', 'PC-3']);
+    assert.equal(adminState.instances.filter((i) => i.isOnline).length, 3);
+
+    // Wait 70ms and heartbeat ONLY PC-1 and PC-3 -> PC-2 times out while PC-1 & PC-3 stay online!
+    await new Promise((r) => setTimeout(r, 70));
+    for (const [pc, user] of [
+      ['PC-1', 'AlphaUser'],
+      ['PC-3', 'GammaUser'],
+    ]) {
+      await fetch(`${baseUrl}/api/agent/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
+        body: JSON.stringify({
+          machineId: pc,
+          instances: [
+            {
+              id: `${pc}:win-1001`,
+              accountKey: `roblox:${pc}`,
+              accountUsername: user,
+              hwnd: 1001,
+              pid: 100,
+              processName: 'RobloxPlayerBeta.exe',
+              windowTitle: 'Roblox',
+              label: user,
+            },
+          ],
+        }),
+      });
+    }
+
+    app.checkAgentOfflineCleanup(Date.now());
+    adminState = await (
+      await fetch(`${baseUrl}/api/admin/state`, { headers: { 'X-Admin-Token': 'adm_test_secret_1234' } })
+    ).json();
+    assert.deepEqual(adminState.onlineMachines, ['PC-1', 'PC-3']);
+    assert.equal(adminState.instances.filter((i) => i.isOnline).length, 2);
+  } finally {
+    await cleanup();
+  }
+});

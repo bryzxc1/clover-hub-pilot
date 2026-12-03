@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -215,7 +216,7 @@ def resolve_roblox_identities(pids: list[int]) -> dict[int, tuple[str | None, st
     return result
 
 
-def enumerate_windows(filter_terms: list[str], include_managers: bool = False) -> list[dict]:
+def enumerate_windows(filter_terms: list[str], include_managers: bool = False, machine_id: str = "PC-1") -> list[dict]:
     if not HAS_WIN32:
         return []
     raw_found: list[dict] = []
@@ -246,7 +247,7 @@ def enumerate_windows(filter_terms: list[str], include_managers: bool = False) -
             return True
         raw_found.append(
             {
-                "id": f"win-{hwnd}",
+                "id": f"{machine_id}:win-{hwnd}",
                 "hwnd": int(hwnd),
                 "pid": int(pid),
                 "processName": proc,
@@ -402,13 +403,22 @@ def load_local_agent_token() -> str:
 
 
 class PilotAgent:
-    def __init__(self, server_url: str, token: str, filter_terms: list[str], demo: bool, include_managers: bool = False):
+    def __init__(
+        self,
+        server_url: str,
+        token: str,
+        filter_terms: list[str],
+        demo: bool,
+        include_managers: bool = False,
+        machine_id: str = "",
+    ):
         self.server_url = server_url.rstrip("/")
         self.token = token
+        self.machine_id = re.sub(r"[^A-Za-z0-9._-]", "-", (machine_id or socket.gethostname() or "PC-1").strip())[:40] or "PC-1"
         self.filter_terms = [t.strip().lower() for t in filter_terms if t.strip()]
         self.demo = demo
         self.include_managers = include_managers
-        self.headers = {"X-Agent-Token": self.token}
+        self.headers = {"X-Agent-Token": self.token, "X-Machine-Id": self.machine_id}
         self.thread_local = threading.local()
 
         self.lock = threading.Lock()
@@ -432,11 +442,11 @@ class PilotAgent:
     def get_current_instances(self) -> list[dict]:
         if self.demo:
             return [
-                {"id": "demo-acc-1", "hwnd": 1001, "pid": 4101, "processName": "RobloxPlayerBeta.exe", "windowTitle": "Roblox - JuanMain", "label": "JuanMain"},
-                {"id": "demo-acc-2", "hwnd": 1002, "pid": 4102, "processName": "RobloxPlayerBeta.exe", "windowTitle": "Roblox - JuanAlt1", "label": "JuanAlt1"},
-                {"id": "demo-acc-3", "hwnd": 1003, "pid": 4103, "processName": "RobloxPlayerBeta.exe", "windowTitle": "Roblox - JuanAlt2", "label": "JuanAlt2"},
+                {"id": f"{self.machine_id}:demo-acc-1", "accountKey": f"demo:{self.machine_id}:1", "accountUsername": "JuanMain", "hwnd": 1001, "pid": 4101, "processName": "RobloxPlayerBeta.exe", "windowTitle": "Roblox - JuanMain", "label": "JuanMain"},
+                {"id": f"{self.machine_id}:demo-acc-2", "accountKey": f"demo:{self.machine_id}:2", "accountUsername": "JuanAlt1", "hwnd": 1002, "pid": 4102, "processName": "RobloxPlayerBeta.exe", "windowTitle": "Roblox - JuanAlt1", "label": "JuanAlt1"},
+                {"id": f"{self.machine_id}:demo-acc-3", "accountKey": f"demo:{self.machine_id}:3", "accountUsername": "JuanAlt2", "hwnd": 1003, "pid": 4103, "processName": "RobloxPlayerBeta.exe", "windowTitle": "Roblox - JuanAlt2", "label": "JuanAlt2"},
             ]
-        return enumerate_windows(self.filter_terms, include_managers=self.include_managers)
+        return enumerate_windows(self.filter_terms, include_managers=self.include_managers, machine_id=self.machine_id)
 
     def sse_demand_loop(self):
         url = f"{self.server_url}/api/agent/events"
@@ -479,7 +489,7 @@ class PilotAgent:
                     print(f"[Agent] Detected {len(inst_list)} window(s): {names}", flush=True)
                 with self.lock:
                     self.instances = {item["id"]: item for item in inst_list}
-                resp = sess.post(url, json={"instances": inst_list}, timeout=6)
+                resp = sess.post(url, json={"machineId": self.machine_id, "instances": inst_list}, timeout=6)
                 if resp.status_code == 200:
                     data = resp.json()
                     with self.lock:
@@ -558,7 +568,7 @@ class PilotAgent:
             print("[SECURITY WARNING] Non-localhost server is using plain http://! Use https:// when hosted.", flush=True)
         enc = "OpenCV TurboJPEG" if HAS_CV2 else "Pillow JPEG"
         mode = "DEMO (3 simulated accounts)" if self.demo else f"WINDOWS CAPTURE (filter={self.filter_terms or 'ALL'})"
-        print(f"[Agent] Starting Clover Hub Pilot Agent -> {self.server_url} | Mode: {mode} | Encoder: {enc}", flush=True)
+        print(f"[Agent:{self.machine_id}] Starting Clover Hub Pilot Agent -> {self.server_url} | Mode: {mode} | Encoder: {enc}", flush=True)
         t_sse = threading.Thread(target=self.sse_demand_loop, daemon=True)
         t_hb = threading.Thread(target=self.heartbeat_loop, daemon=True)
         t_sse.start()
@@ -575,6 +585,7 @@ def main():
     parser = argparse.ArgumentParser(description="Clover Hub Pilot Windows Capture Agent")
     parser.add_argument("--server", default=os.environ.get("PILOTHUB_SERVER", "http://127.0.0.1:3080"), help="Clover Hub Pilot server URL")
     parser.add_argument("--token", default=os.environ.get("AGENT_TOKEN", ""), help="Agent token (auto-read from data/local-secrets.json locally)")
+    parser.add_argument("--pc", default=os.environ.get("PILOT_PC_NAME", ""), help="Unique PC name (e.g. PC-1, PC-2, PC-3; defaults to Windows hostname)")
     parser.add_argument("--filter", default="", help="Comma-separated process/title keywords to include (e.g. Roblox,MuMu)")
     parser.add_argument("--demo", action="store_true", help="Simulate 3 Roblox accounts with live animated frames")
     parser.add_argument("--include-managers", action="store_true", help="Include Account Manager / GlassPanelForm helper windows")
@@ -586,7 +597,7 @@ def main():
         sys.exit(1)
 
     filter_terms = [x for x in args.filter.split(",") if x.strip()]
-    agent = PilotAgent(args.server, token, filter_terms, demo=args.demo, include_managers=args.include_managers)
+    agent = PilotAgent(args.server, token, filter_terms, demo=args.demo, include_managers=args.include_managers, machine_id=args.pc)
     agent.run()
 
 
