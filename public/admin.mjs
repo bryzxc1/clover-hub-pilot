@@ -29,6 +29,7 @@ const tabOverview = document.getElementById('tab-overview');
 const tabGroups = document.getElementById('tab-groups');
 const tabWindows = document.getElementById('tab-windows');
 const overviewAlertPill = document.getElementById('overview-alert-pill');
+const toggleCodesBtn = document.getElementById('toggle-codes-btn');
 
 const overviewCountEl = document.getElementById('overview-count');
 const overviewHealthBadge = document.getElementById('overview-health-badge');
@@ -117,7 +118,59 @@ const state = {
   watchPollTimer: null,
   overviewCardRefs: new Map(),
   frameLoading: new Map(),
+  hideCodes: localStorage.getItem('clover_admin_hide_codes') === '1',
+  codeOverrides: new Map(),
 };
+
+function isCodeHidden(groupId) {
+  if (state.codeOverrides.has(groupId)) return state.codeOverrides.get(groupId);
+  return state.hideCodes;
+}
+
+function updateToggleCodesBtn() {
+  if (!toggleCodesBtn) return;
+  toggleCodesBtn.setAttribute('aria-pressed', String(state.hideCodes));
+  toggleCodesBtn.replaceChildren(
+    createIcon(state.hideCodes ? 'eye' : 'eyeOff'),
+    document.createTextNode(state.hideCodes ? 'Show Codes' : 'Hide Codes')
+  );
+}
+
+function makeCodeRevealChip(group, compact = false) {
+  const hidden = isCodeHidden(group.id);
+  const wrap = document.createElement('span');
+  wrap.className = 'code-reveal-wrap';
+
+  const textEl = document.createElement('span');
+  textEl.className = compact ? 'frame-meta' : 'code-chip';
+  textEl.textContent = hidden ? 'PLT-••••-••••' : group.code;
+
+  const eyeBtn = document.createElement('button');
+  eyeBtn.type = 'button';
+  eyeBtn.className = 'icon-eye-btn';
+  eyeBtn.title = hidden ? 'Show access code' : 'Hide access code';
+  eyeBtn.setAttribute('aria-label', hidden ? 'Show access code' : 'Hide access code');
+  eyeBtn.append(createIcon(hidden ? 'eye' : 'eyeOff'));
+  eyeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.codeOverrides.set(group.id, !hidden);
+    renderGroups(true);
+    renderOverview(true);
+  });
+
+  wrap.append(textEl, eyeBtn);
+  return wrap;
+}
+
+updateToggleCodesBtn();
+toggleCodesBtn?.addEventListener('click', () => {
+  state.hideCodes = !state.hideCodes;
+  state.codeOverrides.clear();
+  localStorage.setItem('clover_admin_hide_codes', state.hideCodes ? '1' : '0');
+  updateToggleCodesBtn();
+  renderGroups(true);
+  renderOverview(true);
+});
 
 // Clear any legacy token previously stored in sessionStorage
 sessionStorage.removeItem('pilothub_admin_token');
@@ -556,9 +609,7 @@ function renderGroups(force = false) {
 
     const codeRow = document.createElement('div');
     codeRow.className = 'row-actions';
-    const codeChip = document.createElement('span');
-    codeChip.className = 'code-chip';
-    codeChip.textContent = g.code;
+    const codeChip = makeCodeRevealChip(g);
 
     const copyCodeBtn = document.createElement('button');
     copyCodeBtn.type = 'button';
@@ -566,7 +617,7 @@ function renderGroups(force = false) {
     copyCodeBtn.append(createIcon('copy'), document.createTextNode('Copy Code'));
     copyCodeBtn.addEventListener('click', async () => {
       await navigator.clipboard.writeText(g.code);
-      showToast(`Copied code ${g.code}`);
+      showToast(isCodeHidden(g.id) ? 'Copied access code' : `Copied code ${g.code}`);
     });
 
     const copyLinkBtn = document.createElement('button');
@@ -1156,13 +1207,23 @@ function renderOverview(force = false) {
 
     const metaRow = document.createElement('div');
     metaRow.className = 'row-between';
-    const grpSpan = document.createElement('span');
-    grpSpan.className = 'frame-meta';
-    grpSpan.textContent = grp ? `${grp.clientName} · ${grp.code}` : 'Unassigned';
+    const grpWrap = document.createElement('div');
+    grpWrap.className = 'row-actions';
+    if (grp) {
+      const grpName = document.createElement('span');
+      grpName.className = 'frame-meta';
+      grpName.textContent = `${grp.clientName} ·`;
+      grpWrap.append(grpName, makeCodeRevealChip(grp, true));
+    } else {
+      const grpName = document.createElement('span');
+      grpName.className = 'frame-meta';
+      grpName.textContent = 'Unassigned';
+      grpWrap.append(grpName);
+    }
     const statusNote = document.createElement('span');
     statusNote.className = 'frame-meta';
     statusNote.textContent = inst.isOnline ? inst.processName : `Last seen ${formatAgo(inst.lastSeenAt)}`;
-    metaRow.append(grpSpan, statusNote);
+    metaRow.append(grpWrap, statusNote);
 
     const actions = document.createElement('div');
     actions.className = 'row-between';

@@ -1938,6 +1938,38 @@ dialog[open]::backdrop,
   white-space: nowrap;
 }
 
+.code-reveal-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.icon-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.55rem;
+  block-size: 1.55rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--glass-bg-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.icon-eye-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.icon-eye-btn .icon {
+  inline-size: 0.88rem;
+  block-size: 0.88rem;
+}
+
 .hidden {
   display: none !important;
 }
