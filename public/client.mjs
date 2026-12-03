@@ -79,6 +79,11 @@ const state = {
   syncAtMs: Date.now(),
   eventSource: null,
   publicEventSource: null,
+  lastPublicSseAt: 0,
+  lastSseAt: 0,
+  lastSseFrameAt: 0,
+  fallbackSyncTimer: null,
+  fallbackFrameTimer: null,
   activeTab: 'overview',
   modalInstanceId: null,
   fps: Number(localStorage.getItem('clover_pilot_fps') || '15'),
@@ -182,11 +187,20 @@ function connectPublicShowcaseSse() {
   const es = new EventSource('/api/public/events');
   state.publicEventSource = es;
   es.addEventListener('showcase', (ev) => {
+    state.lastPublicSseAt = Date.now();
     renderPublicShowcase(JSON.parse(ev.data));
   });
 }
 
 connectPublicShowcaseSse();
+setInterval(() => {
+  if (!state.code && Date.now() - state.lastPublicSseAt > 4500) {
+    fetch('/api/public/showcase', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && renderPublicShowcase(d))
+      .catch(() => {});
+  }
+}, 4500);
 
 // ---------------- PER-CARD INDEPENDENT RESIZE & DRAG-TO-MOVE ----------------
 function applySingleCardWidth(cardEl, instId, px, persist = true) {
@@ -379,10 +393,14 @@ function streamUrl(instanceId) {
   return `/api/client/stream/${encodeURIComponent(instanceId)}?code=${encodeURIComponent(state.code)}&v=${Date.now()}`;
 }
 
+function useDirectMjpeg() {
+  // Native MJPEG streams work at full speed on localhost; through Cloudflare quick-tunnels
+  // infinite multipart streams can be buffered, so use fast non-overlapping frame preloading externally!
+  return location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+}
+
 function useDirectMjpegForGrid() {
-  // Never hold multiple persistent MJPEG connections in Overview so Chrome's 6-connection HTTP/1.1 limit
-  // ALWAYS stays free for instant button clicks in both Client & Admin tabs!
-  // Native MJPEG (1 slot max) is reserved for Focused Single-Account View & Live Modal.
+  // Keep Overview grid using finite frame fetches so Chrome's 6 HTTP/1.1 connections stay free for buttons
   return false;
 }
 
@@ -567,7 +585,12 @@ function openLiveModal(inst) {
   liveStatusText.textContent = `Live stream (${state.fps} FPS target)`;
   liveDialog.showModal();
   syncViewerMode();
-  startImgStream(liveFrameImg, livePlaceholder, inst.id, `modal:${inst.id}`);
+  if (useDirectMjpeg()) {
+    startImgStream(liveFrameImg, livePlaceholder, inst.id, `modal:${inst.id}`);
+  } else {
+    const url = `/api/client/frame/${encodeURIComponent(inst.id)}?code=${encodeURIComponent(state.code)}&t=${Date.now()}`;
+    preloadAndSwap(`modal:${inst.id}`, liveFrameImg, livePlaceholder, url);
+  }
 }
 
 liveDialog.addEventListener('close', () => {
@@ -728,7 +751,12 @@ function renderActiveViewMode() {
   } else {
     focusDot.className = 'status-dot status-dot-live';
     focusFullscreenBtn.disabled = false;
-    startImgStream(focusFrameImg, focusPlaceholder, inst.id, `focus:${inst.id}`);
+    if (useDirectMjpeg()) {
+      startImgStream(focusFrameImg, focusPlaceholder, inst.id, `focus:${inst.id}`);
+    } else {
+      const url = `/api/client/frame/${encodeURIComponent(inst.id)}?code=${encodeURIComponent(state.code)}&t=${Date.now()}`;
+      preloadAndSwap(`focus:${inst.id}`, focusFrameImg, focusPlaceholder, url);
+    }
   }
 }
 
@@ -925,7 +953,11 @@ function renderDashboard(group) {
 
 function disconnectSession() {
   clearInterval(state.liveKeepaliveTimer);
+  clearInterval(state.fallbackSyncTimer);
+  clearTimeout(state.fallbackFrameTimer);
   state.liveKeepaliveTimer = null;
+  state.fallbackSyncTimer = null;
+  state.fallbackFrameTimer = null;
   stopAllGridStreams();
   stopImgStream(focusFrameImg);
   stopImgStream(liveFrameImg);
@@ -951,6 +983,61 @@ function disconnectSession() {
   codeInput.focus();
 }
 
+async function syncClientStateFallback() {
+  if (!state.code) return;
+  try {
+    const res = await fetch('/api/client/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: state.code, viewerId: state.viewerId }),
+    });
+    const data = await res.json();
+    if (data.deleted) {
+      showToast('This pilot session was removed by the admin.');
+      disconnectSession();
+      return;
+    }
+    if (data.showcase) renderPublicShowcase(data.showcase);
+    if (data.measuredFps) {
+      for (const [id, fps] of Object.entries(data.measuredFps)) {
+        state.measuredFpsByInst.set(id, fps);
+      }
+      const targetId = activeLiveTargetId();
+      const displayFps = targetId
+        ? state.measuredFpsByInst.get(targetId) ?? 0
+        : Math.max(...Object.values(data.measuredFps), 0);
+      measuredFpsPill.textContent = `${displayFps} fps`;
+    }
+    if (data.group) renderDashboard(data.group);
+    connectionState.textContent = 'Connected · Live Sync';
+  } catch {
+    // ignore transient error
+  }
+}
+
+function scheduleFallbackFrames() {
+  clearTimeout(state.fallbackFrameTimer);
+  if (!state.code || !state.group) return;
+  const intervalMs = Math.max(80, Math.round(1000 / Math.max(1, state.fps || 15)));
+  state.fallbackFrameTimer = setTimeout(() => {
+    if (!state.code || !state.group) return;
+    // Only poll frames when SSE frame_updated has not arrived recently (e.g. Cloudflare Tunnel)
+    if (Date.now() - state.lastSseFrameAt > Math.max(1200, intervalMs * 2)) {
+      const targetId = activeLiveTargetId();
+      if (targetId && !useDirectMjpeg()) {
+        refreshInstanceFrame(targetId, Date.now());
+      } else if (!targetId && state.activeTab === 'overview') {
+        for (const inst of state.group.instances || []) {
+          if (inst.isOnline && !inst.privacyMode && state.group.status !== 'COMPLETED') {
+            refreshInstanceFrame(inst.id, Date.now());
+          }
+        }
+      }
+    }
+    scheduleFallbackFrames();
+  }, intervalMs);
+}
+
 function connectSse(code) {
   closePublicShowcaseSse();
   if (state.eventSource) state.eventSource.close();
@@ -960,14 +1047,17 @@ function connectSse(code) {
   connectionState.textContent = 'Connected · Live Sync';
 
   es.addEventListener('connected', () => {
+    state.lastSseAt = Date.now();
     syncViewerMode();
   });
 
   es.addEventListener('showcase', (ev) => {
+    state.lastSseAt = Date.now();
     renderPublicShowcase(JSON.parse(ev.data));
   });
 
   es.addEventListener('group_update', (ev) => {
+    state.lastSseAt = Date.now();
     const data = JSON.parse(ev.data);
     if (data.deleted) {
       showToast('This pilot session was removed by the admin.');
@@ -978,12 +1068,14 @@ function connectSse(code) {
   });
 
   es.addEventListener('frame_updated', (ev) => {
+    state.lastSseAt = Date.now();
+    state.lastSseFrameAt = Date.now();
     const data = JSON.parse(ev.data);
     refreshInstanceFrame(data.instanceId, data.updatedAt, data.measuredFps);
   });
 
   es.addEventListener('mode_downgraded', () => {
-    // Do NOT kick user off their tab; gently inform them
+    state.lastSseAt = Date.now();
     showToast('Live focus stepped down after idle period.');
   });
 
@@ -993,8 +1085,18 @@ function connectSse(code) {
   });
 
   es.onerror = () => {
-    connectionState.textContent = 'Reconnecting…';
+    connectionState.textContent = 'Live Sync (Auto)';
   };
+
+  // Start proxy-resilient fallback sync + frame loop
+  syncViewerMode();
+  clearInterval(state.fallbackSyncTimer);
+  state.fallbackSyncTimer = setInterval(() => {
+    if (Date.now() - state.lastSseAt > 2500) {
+      syncClientStateFallback();
+    }
+  }, 2500);
+  scheduleFallbackFrames();
 }
 
 async function openByCode(rawCode) {

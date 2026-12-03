@@ -639,7 +639,7 @@ export function createPilotServer(options = {}) {
     return true;
   }
 
-  // Periodic housekeeping: agent-disconnect offline sweep + auto-complete expired groups + idle Tier 2 + rate-limit sweep + SSE keepalive
+  // Periodic housekeeping: agent-disconnect offline sweep + poll-viewer expiry + auto-complete + idle Tier 2 + SSE keepalive
   const housekeepingTimer = setInterval(() => {
     const now = Date.now();
     for (const [k, entry] of rateLimits.entries()) {
@@ -647,6 +647,14 @@ export function createPilotServer(options = {}) {
     }
     const agentTimedOut = checkAgentOfflineCleanup(now);
     let changed = agentTimedOut;
+    let demandChanged = false;
+    // Expire poll-only viewers (e.g. Cloudflare Tunnel) that stopped syncing for >15s
+    for (const [vid, v] of viewers.entries()) {
+      if (!v.res && now - v.lastActiveAt > 15_000) {
+        viewers.delete(vid);
+        demandChanged = true;
+      }
+    }
     const runningGroups = db.prepare("SELECT * FROM groups WHERE status = 'RUNNING'").all();
     for (const g of runningGroups) {
       if (computeRemainingSec(g, now) <= 0) {
@@ -656,15 +664,14 @@ export function createPilotServer(options = {}) {
       }
     }
     // Check idle live viewers
-    let demandChanged = false;
     for (const v of viewers.values()) {
       if (v.tier === 2 && now - v.lastActiveAt > LIVE_IDLE_TIMEOUT_MS) {
         v.tier = 1;
         v.liveInstanceId = null;
-        sendSse(v.res, 'mode_downgraded', { reason: 'idle_timeout', tier: 1 });
+        if (v.res) sendSse(v.res, 'mode_downgraded', { reason: 'idle_timeout', tier: 1 });
         demandChanged = true;
       }
-      sendSse(v.res, 'ping', { serverNowMs: now });
+      if (v.res) sendSse(v.res, 'ping', { serverNowMs: now });
     }
     for (const res of adminStreams) sendSse(res, 'ping', { serverNowMs: now });
     for (const res of agentStreams) sendSse(res, 'ping', { serverNowMs: now });
@@ -879,8 +886,30 @@ export function createPilotServer(options = {}) {
 
       if (method === 'POST' && pathname === '/api/client/mode') {
         const body = await readJson(req);
-        const viewer = viewers.get(String(body.viewerId || ''));
-        if (!viewer || !safeEqual(viewer.code, String(body.code || '').trim().toUpperCase())) {
+        const code = String(body.code || '').trim().toUpperCase();
+        const viewerId = String(body.viewerId || '').trim();
+        const group = getGroupByCode(code);
+        if (!group || !viewerId) {
+          return sendJson(res, 404, { error: 'Active viewer session not found' });
+        }
+        let viewer = viewers.get(viewerId);
+        if (!viewer) {
+          if (viewers.size >= MAX_VIEWERS_GLOBAL) {
+            return sendJson(res, 429, { error: 'Server viewer capacity reached' });
+          }
+          viewer = {
+            id: viewerId,
+            code: group.code,
+            groupId: group.id,
+            tier: 1,
+            fps: 5,
+            liveInstanceId: null,
+            res: null,
+            lastActiveAt: Date.now(),
+          };
+          viewers.set(viewerId, viewer);
+        }
+        if (!safeEqual(viewer.code, group.code)) {
           return sendJson(res, 404, { error: 'Active viewer session not found' });
         }
         const mode = body.mode === 'live' ? 'live' : 'overview';
@@ -905,6 +934,48 @@ export function createPilotServer(options = {}) {
         broadcastAgentDemand();
         broadcastAdminState();
         return sendJson(res, 200, { ok: true, tier: viewer.tier, fps: viewer.fps, liveInstanceId: viewer.liveInstanceId });
+      }
+
+      if (method === 'POST' && pathname === '/api/client/sync') {
+        const body = await readJson(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        const viewerId = String(body.viewerId || '').trim();
+        const group = getGroupByCode(code);
+        if (!group) {
+          return sendJson(res, 404, { deleted: true, error: 'Access code not found' });
+        }
+        if (viewerId) {
+          let viewer = viewers.get(viewerId);
+          if (!viewer && viewers.size < MAX_VIEWERS_GLOBAL) {
+            viewer = {
+              id: viewerId,
+              code: group.code,
+              groupId: group.id,
+              tier: 1,
+              fps: 5,
+              liveInstanceId: null,
+              res: null,
+              lastActiveAt: Date.now(),
+            };
+            viewers.set(viewerId, viewer);
+            broadcastAgentDemand();
+            broadcastAdminState();
+          } else if (viewer && safeEqual(viewer.code, group.code)) {
+            viewer.lastActiveAt = Date.now();
+          }
+        }
+        const now = Date.now();
+        const formatted = formatGroupForClient(group, now);
+        const measuredFps = {};
+        for (const inst of formatted.instances) {
+          const arr = frameRates.get(inst.id);
+          measuredFps[inst.id] = arr ? arr.filter((t) => now - t <= 1000).length : 0;
+        }
+        return sendJson(res, 200, {
+          group: formatted,
+          showcase: buildPublicShowcase(now),
+          measuredFps,
+        });
       }
 
       if (method === 'GET' && pathname.startsWith('/api/client/stream/')) {

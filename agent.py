@@ -427,6 +427,7 @@ class PilotAgent:
         self.last_capture_at: dict[str, float] = {}
         self.in_flight: set[str] = set()
         self.frame_seq: dict[str, int] = {}
+        self.last_sse_at = 0.0
         self.wake_event = threading.Event()
         self.stop_event = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=6)
@@ -470,6 +471,7 @@ class PilotAgent:
                             payload = json.loads(raw[5:].strip())
                             with self.lock:
                                 self.demand = payload.get("demand", {})
+                                self.last_sse_at = time.monotonic()
                             self.wake_event.set()
             except Exception:
                 time.sleep(2)
@@ -499,7 +501,9 @@ class PilotAgent:
                     print("[Agent] Unauthorized! Check --token or data/local-secrets.json", flush=True)
             except Exception as exc:
                 print(f"[Agent] Heartbeat waiting for server ({exc})", flush=True)
-            self.stop_event.wait(5.0)
+            # Faster 2s sync if SSE is buffered by an edge tunnel, 5s otherwise
+            sse_fresh = (time.monotonic() - self.last_sse_at) < 12.0
+            self.stop_event.wait(5.0 if sse_fresh else 2.0)
 
     def _capture_and_upload(self, inst_id: str, inst: dict, rule: dict):
         try:
