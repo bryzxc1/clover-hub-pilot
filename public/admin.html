@@ -8,51 +8,10 @@
   <title>Songza Shop — Admin Dashboard</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
-  <header class="shop-header">
-    <div class="shop-nav-bar">
-      <a href="/admin" class="shop-brand">
-        <span class="shop-brand-logo" aria-hidden="true">
-          <img src="/clover-logo.jpg" alt="" width="32" height="32">
-        </span>
-        <span>
-          Songza Shop
-          <span class="brand-sub">Admin Dashboard</span>
-        </span>
-      </a>
-
-      <nav class="shop-nav-controls" aria-label="Admin navigation">
-        <span id="agent-status-badge" class="badge badge-offline">
-          <span class="status-dot status-dot-off" aria-hidden="true"></span>
-          <span>PC Agent Offline</span>
-        </span>
-
-        <button type="button" id="theme-toggle-btn" class="shop-icon-btn" aria-label="Toggle color theme" title="Switch light / dark theme">
-          <svg class="icon theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-          </svg>
-        </button>
-
-        <a href="/" class="shop-nav-link">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>
-          </svg>
-          <span>Storefront</span>
-        </a>
-
-        <button type="button" id="logout-btn" class="btn btn-sm hidden">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>
-          </svg>
-          <span>Log out</span>
-        </button>
-      </nav>
-    </div>
-  </header>
-
-  <main class="page-main">
-    <!-- Admin Auth Gate -->
-    <section id="admin-auth-view" class="panel hero-entry" aria-labelledby="admin-auth-heading">
+<body class="admin-body">
+  <!-- Admin Auth Gate (centered glass login) -->
+  <div id="admin-auth-view" class="admin-auth-shell">
+    <section class="panel hero-entry" aria-labelledby="admin-auth-heading">
       <div class="hero-head">
         <div class="hero-logo" aria-hidden="true">
           <img src="/clover-logo.jpg" alt="" width="64" height="64">
@@ -80,25 +39,129 @@
           <div id="token-error" class="error-msg">Enter your admin token.</div>
         </div>
         <div id="auth-server-error" class="error-msg" role="alert"></div>
-        <button type="submit" class="btn btn-primary">Unlock Dashboard</button>
+        <div class="row-between">
+          <a href="/" class="btn btn-ghost btn-sm">&larr; Storefront</a>
+          <button type="submit" class="btn btn-primary">Unlock Dashboard</button>
+        </div>
       </form>
     </section>
+  </div>
 
-    <!-- Main Admin Dashboard -->
-    <section id="admin-app-view" class="stack-lg hidden" aria-labelledby="admin-main-heading">
-      <!-- Top Row: Title + Quick Actions -->
-      <div class="toolbar-row">
-        <div class="toolbar-heading">
-          <h1 id="admin-main-heading" class="session-title">Pilot Operations</h1>
+  <!-- Main Admin Dashboard — Left Sidebar + Right Canvas (Images 3 & 4 style) -->
+  <div id="admin-app-view" class="admin-shell hidden">
+    <aside class="admin-sidebar" aria-label="Admin sidebar navigation">
+      <div class="sidebar-top-row">
+        <a href="/admin" class="shop-brand">
+          <span class="shop-brand-logo" aria-hidden="true">
+            <img src="/clover-logo.jpg" alt="" width="30" height="30">
+          </span>
+          <span>Songza Shop</span>
+        </a>
+        <div class="row-actions" style="gap: 0.25rem;">
+          <a href="/" class="shop-icon-btn" title="Open Storefront" aria-label="Open Storefront">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/>
+            </svg>
+          </a>
+          <button type="button" id="theme-toggle-btn" class="shop-icon-btn" aria-label="Toggle color theme" title="Switch light / dark theme">
+            <svg class="icon theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" role="tablist" aria-label="Admin workspace sections">
+        <div class="sidebar-group">
+          <span class="sidebar-group-title">Pilot</span>
+          <button type="button" id="tab-overview" class="sidebar-link" role="tab" aria-selected="false">
+            <span class="sidebar-link-left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+              </svg>
+              <span>Overview</span>
+            </span>
+            <span id="overview-alert-pill" class="mini-alert-pill hidden" aria-label="Disconnected count">0</span>
+          </button>
+          <button type="button" id="tab-split" class="sidebar-link" role="tab" aria-selected="true">
+            <span class="sidebar-link-left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="18" height="18" x="3" y="3" rx="2"/><line x1="12" x2="12" y1="3" y2="21"/>
+              </svg>
+              <span>Split View</span>
+            </span>
+          </button>
+          <button type="button" id="tab-groups" class="sidebar-link" role="tab" aria-selected="false">
+            <span class="sidebar-link-left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+              </svg>
+              <span>Client Groups</span>
+            </span>
+          </button>
+          <button type="button" id="tab-windows" class="sidebar-link" role="tab" aria-selected="false">
+            <span class="sidebar-link-left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>
+              </svg>
+              <span>PC Windows</span>
+            </span>
+          </button>
         </div>
 
-        <div class="row-actions">
-          <button type="button" id="toggle-codes-btn" class="btn btn-sm" aria-pressed="false" title="Show or hide all client access codes">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
-            </svg>
-            <span>Show Codes</span>
+        <div class="sidebar-group">
+          <span class="sidebar-group-title">Catalog</span>
+          <button type="button" id="tab-catalog" class="sidebar-link" role="tab" aria-selected="false">
+            <span class="sidebar-link-left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>
+              </svg>
+              <span>Products</span>
+            </span>
           </button>
+        </div>
+
+        <div class="sidebar-group">
+          <span class="sidebar-group-title">Store</span>
+          <button type="button" id="tab-contacts" class="sidebar-link" role="tab" aria-selected="false">
+            <span class="sidebar-link-left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+              <span>Contact Links</span>
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span id="agent-status-badge" class="badge badge-offline">
+          <span class="status-dot status-dot-off" aria-hidden="true"></span>
+          <span>PC Agent Offline</span>
+        </span>
+        <button type="button" id="toggle-codes-btn" class="btn btn-sm" aria-pressed="false" title="Show or hide all client access codes">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span>Show Codes</span>
+        </button>
+        <button type="button" id="logout-btn" class="btn btn-sm hidden">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>
+          </svg>
+          <span>Log out</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="admin-main" aria-labelledby="admin-main-heading">
+      <!-- Page Header -->
+      <div class="admin-page-head">
+        <div>
+          <h1 id="admin-main-heading">Dashboard</h1>
+          <p id="admin-main-sub" class="subtitle">Monitor live pilot operations, client codes, and storefront catalog.</p>
+        </div>
+        <div class="row-actions">
           <button type="button" id="open-create-dialog-btn" class="btn btn-primary">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14"/>
@@ -109,7 +172,7 @@
       </div>
 
       <!-- KPI Summary Strip -->
-      <div class="stats-strip" aria-label="Live operational summary">
+      <div id="admin-stats-strip" class="stats-strip" aria-label="Live operational summary">
         <div class="stat-card">
           <div class="stat-card-head">
             <span class="stat-label">Active Client Groups</span>
@@ -153,43 +216,6 @@
             </span>
           </div>
           <strong id="stat-load" class="stat-value">Idle (0%)</strong>
-        </div>
-      </div>
-
-      <!-- Dedicated Workspace Navigation Row -->
-      <div class="admin-subbar">
-        <div class="segmented" role="tablist" aria-label="Admin workspace sections">
-          <button type="button" id="tab-overview" class="seg-btn" role="tab" aria-selected="false">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-            </svg>
-            <span>Overview</span>
-            <span id="overview-alert-pill" class="mini-alert-pill hidden" aria-label="Disconnected count">0</span>
-          </button>
-          <button type="button" id="tab-split" class="seg-btn" role="tab" aria-selected="true">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect width="18" height="18" x="3" y="3" rx="2"/><line x1="12" x2="12" y1="3" y2="21"/>
-            </svg>
-            <span>Split View</span>
-          </button>
-          <button type="button" id="tab-groups" class="seg-btn" role="tab" aria-selected="false">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
-            </svg>
-            <span>Client Groups</span>
-          </button>
-          <button type="button" id="tab-windows" class="seg-btn" role="tab" aria-selected="false">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>
-            </svg>
-            <span>PC Windows</span>
-          </button>
-          <button type="button" id="tab-catalog" class="seg-btn" role="tab" aria-selected="false">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>
-            </svg>
-            <span>Products</span>
-          </button>
         </div>
       </div>
 
@@ -248,6 +274,34 @@
         <div id="admin-products-grid" class="catalog-grid"></div>
       </section>
 
+      <!-- Admin Owner Contact Links Panel (Discord, Facebook, Messenger, etc.) -->
+      <section id="contacts-admin-panel" class="panel stack-md hidden" aria-labelledby="contacts-admin-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="contacts-admin-heading">Owner Contact Links (<span id="admin-contacts-count">0</span>)</h2>
+            <p class="subtitle">These links appear when visitors click <strong>Contact Owner</strong> on any product.</p>
+          </div>
+        </div>
+
+        <form id="add-contact-form" class="row-actions" novalidate style="flex-wrap: wrap;">
+          <select id="contact-platform-input" class="input" aria-label="Contact platform" style="max-inline-size: 10rem;">
+            <option value="Discord">Discord</option>
+            <option value="Facebook">Facebook</option>
+            <option value="Messenger">Messenger</option>
+            <option value="Telegram">Telegram</option>
+            <option value="TikTok">TikTok</option>
+            <option value="Email">Email</option>
+            <option value="Website">Website</option>
+            <option value="Other">Other</option>
+          </select>
+          <input id="contact-label-input" type="text" class="input" required maxlength="80" placeholder="Label (e.g. Join Discord / Message on FB)" style="flex: 1 1 13rem;">
+          <input id="contact-url-input" type="text" class="input" required maxlength="300" placeholder="Link (https://…) or username/handle" style="flex: 1 1 15rem;">
+          <button type="submit" class="btn btn-primary btn-sm">+ Add Contact</button>
+        </form>
+
+        <div id="admin-contacts-list" class="contact-links-list"></div>
+      </section>
+
       <!-- Workspace Grid -->
       <div id="admin-workspace-grid" class="admin-grid" data-view="split">
         <!-- Main Left/Primary Area: Client Groups & Access Codes -->
@@ -281,10 +335,10 @@
           <ul id="instances-list" class="instance-list"></ul>
         </aside>
       </div>
-    </section>
-  </main>
+    </main>
+  </div>
 
-  <footer class="site-footer">
+  <footer class="site-footer site-footer-clean" aria-hidden="true">
     <div class="footer-inner">
       <span></span>
       <span id="admin-conn-state">Locked</span>
@@ -447,7 +501,7 @@
       </div>
       <div class="field">
         <label for="prod-desc-input">Description (optional)</label>
-        <textarea id="prod-desc-input" class="input" rows="2" maxlength="500" placeholder="Short details about this item or pilot package…"></textarea>
+        <textarea id="prod-desc-input" class="input" rows="4" maxlength="2000" placeholder="Item details, stats, delivery notes…"></textarea>
       </div>
       <div class="row-between">
         <button type="button" id="cancel-product-btn" class="btn">Cancel</button>

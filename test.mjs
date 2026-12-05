@@ -607,6 +607,24 @@ test('Shop Catalog API: starts empty, admin-only CRUD for categories and product
     assert.equal(pub.products.length, 1);
     assert.equal(pub.products[0].title, '24h Pilot Service');
     assert.equal(pub.products[0].categoryName, 'Pilot Service');
+
+    const contactRes = await (
+      await fetch(`${baseUrl}/api/admin/contacts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+        body: JSON.stringify({ platform: 'Discord', label: 'Join Discord', url: 'https://discord.gg/songza' }),
+      })
+    ).json();
+    assert.ok(contactRes.id);
+    assert.equal(contactRes.catalog.contacts.length, 1);
+    assert.equal(contactRes.catalog.contacts[0].platform, 'Discord');
+
+    const badContact = await fetch(`${baseUrl}/api/admin/contacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+      body: JSON.stringify({ platform: 'Other', label: 'Bad', url: 'javascript:alert(1)' }),
+    });
+    assert.equal(badContact.status, 400);
   } finally {
     await cleanup();
   }

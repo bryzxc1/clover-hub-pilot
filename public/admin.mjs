@@ -23,15 +23,27 @@ const adminConnState = document.getElementById('admin-conn-state');
 const workspaceGrid = document.getElementById('admin-workspace-grid');
 const overviewPanel = document.getElementById('overview-panel');
 const catalogAdminPanel = document.getElementById('catalog-admin-panel');
+const contactsAdminPanel = document.getElementById('contacts-admin-panel');
 const groupsPanel = document.getElementById('groups-panel');
 const windowsPanel = document.getElementById('windows-panel');
+const adminMainHeading = document.getElementById('admin-main-heading');
+const adminMainSub = document.getElementById('admin-main-sub');
+const adminStatsStrip = document.getElementById('admin-stats-strip');
 const tabSplit = document.getElementById('tab-split');
 const tabOverview = document.getElementById('tab-overview');
 const tabGroups = document.getElementById('tab-groups');
 const tabWindows = document.getElementById('tab-windows');
 const tabCatalog = document.getElementById('tab-catalog');
+const tabContacts = document.getElementById('tab-contacts');
 const overviewAlertPill = document.getElementById('overview-alert-pill');
 const toggleCodesBtn = document.getElementById('toggle-codes-btn');
+
+const adminContactsCount = document.getElementById('admin-contacts-count');
+const addContactForm = document.getElementById('add-contact-form');
+const contactPlatformInput = document.getElementById('contact-platform-input');
+const contactLabelInput = document.getElementById('contact-label-input');
+const contactUrlInput = document.getElementById('contact-url-input');
+const adminContactsList = document.getElementById('admin-contacts-list');
 
 const adminProductsCount = document.getElementById('admin-products-count');
 const addCategoryForm = document.getElementById('add-category-form');
@@ -196,8 +208,17 @@ toggleCodesBtn?.addEventListener('click', () => {
 // Clear any legacy token previously stored in sessionStorage
 sessionStorage.removeItem('pilothub_admin_token');
 
+const VIEW_META = {
+  overview: ['Monitor Overview', 'Live status across all connected PCs, active accounts, and disconnects.'],
+  split: ['Dashboard', 'Manage client access codes and detected PC windows side-by-side.'],
+  groups: ['Client Groups', 'Create, rename, extend, or rotate client access codes.'],
+  windows: ['PC Windows', 'Inspect all detected Roblox instances across your connected PCs.'],
+  catalog: ['Products', 'Manage your storefront categories, prices, stock, and product listings.'],
+  contacts: ['Contact Links', 'Edit the Discord, Facebook, Messenger, and social links shown in Contact Owner.'],
+};
+
 function setAdminView(view) {
-  state.activeView = ['split', 'overview', 'groups', 'windows', 'catalog'].includes(view) ? view : 'split';
+  state.activeView = ['split', 'overview', 'groups', 'windows', 'catalog', 'contacts'].includes(view) ? view : 'overview';
   localStorage.setItem('clover_admin_view', state.activeView);
   workspaceGrid.dataset.view = state.activeView;
   tabSplit.setAttribute('aria-selected', String(state.activeView === 'split'));
@@ -205,19 +226,27 @@ function setAdminView(view) {
   tabGroups.setAttribute('aria-selected', String(state.activeView === 'groups'));
   tabWindows.setAttribute('aria-selected', String(state.activeView === 'windows'));
   tabCatalog?.setAttribute('aria-selected', String(state.activeView === 'catalog'));
+  tabContacts?.setAttribute('aria-selected', String(state.activeView === 'contacts'));
 
   const isOverview = state.activeView === 'overview';
   const isCatalog = state.activeView === 'catalog';
+  const isContacts = state.activeView === 'contacts';
   overviewPanel.classList.toggle('hidden', !isOverview);
   catalogAdminPanel?.classList.toggle('hidden', !isCatalog);
-  workspaceGrid.classList.toggle('hidden', isOverview || isCatalog);
+  contactsAdminPanel?.classList.toggle('hidden', !isContacts);
+  workspaceGrid.classList.toggle('hidden', isOverview || isCatalog || isContacts);
   groupsPanel.classList.toggle('hidden', state.activeView === 'windows');
   windowsPanel.classList.toggle('hidden', state.activeView === 'groups');
+  adminStatsStrip?.classList.toggle('hidden', isCatalog || isContacts);
+
+  const [title, sub] = VIEW_META[state.activeView] || VIEW_META.overview;
+  if (adminMainHeading) adminMainHeading.textContent = title;
+  if (adminMainSub) adminMainSub.textContent = sub;
 
   if (state.authenticated) {
     syncAdminMonitor();
     if (isOverview) renderOverview(true);
-    if (isCatalog) refreshAdminCatalog();
+    if (isCatalog || isContacts) refreshAdminCatalog();
   }
 }
 
@@ -227,6 +256,7 @@ tabOverview.addEventListener('click', () => setAdminView('overview'));
 tabGroups.addEventListener('click', () => setAdminView('groups'));
 tabWindows.addEventListener('click', () => setAdminView('windows'));
 tabCatalog?.addEventListener('click', () => setAdminView('catalog'));
+tabContacts?.addEventListener('click', () => setAdminView('contacts'));
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -1366,7 +1396,7 @@ function enterConsole() {
   refreshAdminState();
   connectAdminSse();
   syncAdminMonitor();
-  if (state.activeView === 'catalog') refreshAdminCatalog();
+  if (state.activeView === 'catalog' || state.activeView === 'contacts') refreshAdminCatalog();
   clearInterval(state.pollTimer);
   // Resilience fallback: if any proxy/tunnel buffers SSE, keep Admin UI synced every 4s
   state.pollTimer = setInterval(() => {
@@ -1448,6 +1478,7 @@ fetch('/api/admin/session', { credentials: 'same-origin' })
 const adminCatalogState = {
   categories: [],
   products: [],
+  contacts: [],
   editingProductId: null,
   uploadedImageData: '',
 };
@@ -1616,11 +1647,125 @@ async function refreshAdminCatalog() {
     const data = await res.json();
     adminCatalogState.categories = Array.isArray(data.categories) ? data.categories : [];
     adminCatalogState.products = Array.isArray(data.products) ? data.products : [];
+    adminCatalogState.contacts = Array.isArray(data.contacts) ? data.contacts : [];
     renderAdminCatalog();
+    renderAdminContacts();
   } catch {
     // ignore transient error
   }
 }
+
+function renderAdminContacts() {
+  if (!adminContactsList || !adminContactsCount) return;
+  adminContactsCount.textContent = String(adminCatalogState.contacts.length);
+  adminContactsList.replaceChildren();
+
+  if (adminCatalogState.contacts.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'catalog-empty';
+    const strong = document.createElement('strong');
+    strong.textContent = 'No contact links added yet';
+    const sub = document.createElement('span');
+    sub.textContent = 'Add your Discord, Facebook, Messenger, or Telegram above so customers can reach you.';
+    empty.append(strong, sub);
+    adminContactsList.append(empty);
+    return;
+  }
+
+  for (const c of adminCatalogState.contacts) {
+    const row = document.createElement('div');
+    row.className = 'contact-link-card';
+
+    const left = document.createElement('div');
+    left.className = 'stack-sm';
+    const top = document.createElement('div');
+    top.className = 'row-actions';
+    const badge = document.createElement('span');
+    badge.className = 'contact-platform-badge';
+    badge.textContent = c.platform;
+    const lbl = document.createElement('strong');
+    lbl.textContent = c.label;
+    top.append(badge, lbl);
+    const urlText = document.createElement('span');
+    urlText.className = 'frame-meta';
+    urlText.textContent = c.url;
+    left.append(top, urlText);
+
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn btn-sm';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', async () => {
+      const nextLabel = window.prompt('Edit display label:', c.label);
+      if (nextLabel === null) return;
+      const nextUrl = window.prompt('Edit link or username/handle:', c.url);
+      if (nextUrl === null) return;
+      try {
+        const res = await api(`/api/admin/contacts/${encodeURIComponent(c.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ label: nextLabel.trim(), url: nextUrl.trim() }),
+        });
+        if (res.catalog) {
+          adminCatalogState.contacts = res.catalog.contacts || [];
+          renderAdminContacts();
+        }
+        showToast('Updated contact link.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-danger btn-sm';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async () => {
+      try {
+        const res = await api(`/api/admin/contacts/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
+        if (res.catalog) {
+          adminCatalogState.contacts = res.catalog.contacts || [];
+          renderAdminContacts();
+        }
+        showToast('Removed contact link.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    actions.append(editBtn, delBtn);
+    row.append(left, actions);
+    adminContactsList.append(row);
+  }
+}
+
+addContactForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!addContactForm.checkValidity()) {
+    addContactForm.reportValidity();
+    return;
+  }
+  try {
+    const res = await api('/api/admin/contacts', {
+      method: 'POST',
+      body: JSON.stringify({
+        platform: contactPlatformInput.value,
+        label: contactLabelInput.value.trim(),
+        url: contactUrlInput.value.trim(),
+      }),
+    });
+    contactLabelInput.value = '';
+    contactUrlInput.value = '';
+    if (res.catalog) {
+      adminCatalogState.contacts = res.catalog.contacts || [];
+      renderAdminContacts();
+    }
+    showToast('Added contact link.');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 function openProductModal(product = null) {
   adminCatalogState.editingProductId = product ? product.id : null;

@@ -78,6 +78,60 @@ export function initThemeToggle(lightBtnId = 'theme-light-btn', darkBtnId = 'the
     const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     apply(cur === 'dark' ? 'light' : 'dark', true);
   });
+
+  initCursorGlow();
+}
+
+export function initCursorGlow() {
+  if (document.getElementById('cursor-glow')) return;
+  if (window.matchMedia?.('(pointer: coarse)').matches || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+  const glow = document.createElement('div');
+  glow.id = 'cursor-glow';
+  glow.className = 'cursor-glow';
+  glow.setAttribute('aria-hidden', 'true');
+  document.body.prepend(glow);
+
+  let targetX = -500;
+  let targetY = -500;
+  let curX = -500;
+  let curY = -500;
+  let visible = false;
+  let rafId = 0;
+
+  const tick = () => {
+    curX += (targetX - curX) * 0.18;
+    curY += (targetY - curY) * 0.18;
+    glow.style.transform = `translate3d(${curX - 210}px, ${curY - 210}px, 0)`;
+    if (Math.abs(targetX - curX) > 0.35 || Math.abs(targetY - curY) > 0.35) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = 0;
+    }
+  };
+
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType === 'touch') return;
+      targetX = e.clientX;
+      targetY = e.clientY;
+      if (!visible) {
+        visible = true;
+        curX = targetX;
+        curY = targetY;
+        glow.classList.add('is-visible');
+      }
+      if (!rafId) rafId = requestAnimationFrame(tick);
+    },
+    { passive: true }
+  );
+
+  document.addEventListener('pointerleave', () => {
+    visible = false;
+    glow.classList.remove('is-visible');
+  });
 }
 
 export function formatClock(totalSeconds) {

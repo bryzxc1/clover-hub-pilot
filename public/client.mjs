@@ -26,8 +26,30 @@ const entryView = document.getElementById('code-entry-view');
 const dashboardView = document.getElementById('dashboard-view');
 const storeHomeView = document.getElementById('store-home-view');
 const storeProductsView = document.getElementById('store-products-view');
+const storeDetailView = document.getElementById('store-product-detail-view');
 const storeFaqView = document.getElementById('store-faq-view');
 const storePageBtns = [...document.querySelectorAll('[data-store-page]')];
+
+const detailTitleEl = document.getElementById('detail-title');
+const detailCrumbCat = document.getElementById('detail-crumb-cat');
+const detailCrumbCatSep = document.getElementById('detail-crumb-cat-sep');
+const detailCrumbTitle = document.getElementById('detail-crumb-title');
+const detailAvailDot = document.getElementById('detail-avail-dot');
+const detailMediaEl = document.getElementById('detail-media');
+const detailDescEl = document.getElementById('detail-desc');
+const detailCatBadge = document.getElementById('detail-cat-badge');
+const detailStockEl = document.getElementById('detail-stock');
+const detailOrigPriceEl = document.getElementById('detail-orig-price');
+const detailPriceEl = document.getElementById('detail-price');
+const detailQtyMinus = document.getElementById('detail-qty-minus');
+const detailQtyPlus = document.getElementById('detail-qty-plus');
+const detailQtyVal = document.getElementById('detail-qty-val');
+const detailSubtotalEl = document.getElementById('detail-subtotal');
+const detailContactBtn = document.getElementById('detail-contact-btn');
+
+const contactOwnerDialog = document.getElementById('contact-owner-dialog');
+const contactItemSummary = document.getElementById('contact-item-summary');
+const contactLinksList = document.getElementById('contact-links-list');
 
 const catalogCategoriesEl = document.getElementById('catalog-categories');
 const catalogGridEl = document.getElementById('catalog-grid');
@@ -837,6 +859,7 @@ function renderDashboard(group) {
 
   if (storeHomeView) storeHomeView.classList.add('hidden');
   if (storeProductsView) storeProductsView.classList.add('hidden');
+  if (storeDetailView) storeDetailView.classList.add('hidden');
   if (storeFaqView) storeFaqView.classList.add('hidden');
   entryView.classList.add('hidden');
   dashboardView.classList.remove('hidden');
@@ -1235,11 +1258,14 @@ const catalogState = {
   loaded: false,
   categories: [],
   products: [],
+  contacts: [],
   selectedCategoryId: '',
   keyword: '',
   minPrice: '',
   maxPrice: '',
   inStockOnly: false,
+  activeProduct: null,
+  detailQty: 1,
 };
 
 function formatPeso(amount) {
@@ -1302,7 +1328,17 @@ function renderCatalog() {
 
   for (const p of filtered) {
     const card = document.createElement('article');
-    card.className = 'product-card';
+    card.className = 'product-card is-clickable';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `View ${p.title}`);
+    card.addEventListener('click', () => openProductDetail(p));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openProductDetail(p);
+      }
+    });
 
     const thumb = document.createElement('div');
     thumb.className = 'product-thumb';
@@ -1374,6 +1410,7 @@ async function loadPublicCatalog() {
     const data = await res.json();
     catalogState.categories = Array.isArray(data.categories) ? data.categories : [];
     catalogState.products = Array.isArray(data.products) ? data.products : [];
+    catalogState.contacts = Array.isArray(data.contacts) ? data.contacts : [];
     catalogState.loaded = true;
     renderCatalog();
   } catch {
@@ -1381,10 +1418,119 @@ async function loadPublicCatalog() {
   }
 }
 
+function updateDetailTotals() {
+  const p = catalogState.activeProduct;
+  if (!p) return;
+  if (detailQtyVal) detailQtyVal.textContent = String(catalogState.detailQty);
+  if (detailSubtotalEl) detailSubtotalEl.textContent = formatPeso((Number(p.price) || 0) * catalogState.detailQty);
+}
+
+function openProductDetail(product) {
+  catalogState.activeProduct = product;
+  catalogState.detailQty = 1;
+  if (detailTitleEl) detailTitleEl.textContent = product.title;
+  if (detailCrumbTitle) detailCrumbTitle.textContent = product.title;
+  const hasCat = Boolean(product.categoryName);
+  if (detailCrumbCat) {
+    detailCrumbCat.textContent = product.categoryName || '';
+    detailCrumbCat.classList.toggle('hidden', !hasCat);
+  }
+  if (detailCrumbCatSep) detailCrumbCatSep.classList.toggle('hidden', !hasCat);
+  if (detailCatBadge) detailCatBadge.textContent = product.categoryName || 'Songza Shop';
+  const inStock = Number(product.stock) > 0;
+  if (detailAvailDot) detailAvailDot.className = `status-dot ${inStock ? 'status-dot-online' : 'status-dot-off'}`;
+  if (detailStockEl) {
+    detailStockEl.className = inStock ? 'product-stock' : 'product-stock is-out';
+    detailStockEl.textContent = inStock ? `${product.stock} in stock` : 'Out of stock';
+  }
+  if (detailPriceEl) detailPriceEl.textContent = formatPeso(product.price);
+  if (detailOrigPriceEl) {
+    const hasOrig = product.originalPrice && Number(product.originalPrice) > Number(product.price);
+    detailOrigPriceEl.classList.toggle('hidden', !hasOrig);
+    if (hasOrig) detailOrigPriceEl.textContent = formatPeso(product.originalPrice);
+  }
+  if (detailMediaEl) {
+    detailMediaEl.replaceChildren();
+    if (product.imageUrl) {
+      const img = document.createElement('img');
+      img.src = product.imageUrl;
+      img.alt = product.title;
+      detailMediaEl.append(img);
+    } else {
+      const ph = document.createElement('span');
+      ph.className = 'frame-meta';
+      ph.textContent = product.title;
+      detailMediaEl.append(ph);
+    }
+  }
+  if (detailDescEl) {
+    detailDescEl.textContent = product.description || 'Contact the owner for full details, delivery time, and scheduling.';
+  }
+  updateDetailTotals();
+  setStorePage('detail');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openContactModal() {
+  const p = catalogState.activeProduct;
+  if (contactItemSummary) {
+    contactItemSummary.textContent = p
+      ? `Interested in ${p.title} × ${catalogState.detailQty} (${formatPeso((Number(p.price) || 0) * catalogState.detailQty)}). Message the owner directly using any link below:`
+      : 'Message the owner directly using any contact link below:';
+  }
+  if (contactLinksList) {
+    contactLinksList.replaceChildren();
+    if (!catalogState.contacts.length) {
+      const empty = document.createElement('div');
+      empty.className = 'catalog-empty';
+      empty.style.padding = '1.4rem';
+      const strong = document.createElement('strong');
+      strong.textContent = 'No contact links added yet';
+      const sub = document.createElement('span');
+      sub.textContent = 'The shop owner can add Discord, Facebook, or Messenger links from the Admin Dashboard.';
+      empty.append(strong, sub);
+      contactLinksList.append(empty);
+    } else {
+      for (const c of catalogState.contacts) {
+        const isUrl = /^https?:\/\//i.test(c.url) || /^mailto:/i.test(c.url);
+        const item = document.createElement(isUrl ? 'a' : 'button');
+        item.className = 'contact-link-card';
+        if (isUrl) {
+          item.href = c.url;
+          item.target = '_blank';
+          item.rel = 'noopener noreferrer';
+        } else {
+          item.type = 'button';
+          item.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(c.url).catch(() => {});
+            showToast(`Copied ${c.platform}: ${c.url}`);
+          });
+        }
+        const left = document.createElement('div');
+        left.className = 'row-actions';
+        const badge = document.createElement('span');
+        badge.className = 'contact-platform-badge';
+        badge.textContent = c.platform;
+        const lbl = document.createElement('strong');
+        lbl.textContent = c.label;
+        left.append(badge, lbl);
+
+        const right = document.createElement('span');
+        right.className = 'frame-meta';
+        right.textContent = isUrl ? 'Open ↗' : 'Copy';
+        item.append(left, right);
+        contactLinksList.append(item);
+      }
+    }
+  }
+  contactOwnerDialog?.showModal();
+}
+
 function setStorePage(page) {
-  const target = ['home', 'products', 'faq', 'pilot'].includes(page) ? page : 'home';
+  const target = ['home', 'products', 'detail', 'faq', 'pilot'].includes(page) ? page : 'home';
   storeHomeView?.classList.toggle('hidden', target !== 'home');
   storeProductsView?.classList.toggle('hidden', target !== 'products');
+  storeDetailView?.classList.toggle('hidden', target !== 'detail');
   storeFaqView?.classList.toggle('hidden', target !== 'faq');
   if (target === 'pilot') {
     if (state.code) {
@@ -1400,11 +1546,26 @@ function setStorePage(page) {
     dashboardView.classList.add('hidden');
   }
   for (const btn of storePageBtns) {
-    if (btn.dataset.storePage === target) btn.setAttribute('aria-current', 'page');
+    const activeMatch = btn.dataset.storePage === target || (target === 'detail' && btn.dataset.storePage === 'products');
+    if (activeMatch) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   }
   if (target === 'products') loadPublicCatalog();
 }
+
+detailQtyMinus?.addEventListener('click', () => {
+  catalogState.detailQty = Math.max(1, catalogState.detailQty - 1);
+  updateDetailTotals();
+});
+detailQtyPlus?.addEventListener('click', () => {
+  const maxStock = Math.max(1, Number(catalogState.activeProduct?.stock) || 99);
+  catalogState.detailQty = Math.min(maxStock, catalogState.detailQty + 1);
+  updateDetailTotals();
+});
+detailContactBtn?.addEventListener('click', openContactModal);
+document.getElementById('detail-back-btn')?.addEventListener('click', () => setStorePage('products'));
+document.getElementById('detail-crumb-home')?.addEventListener('click', () => setStorePage('home'));
+document.getElementById('detail-crumb-products')?.addEventListener('click', () => setStorePage('products'));
 
 for (const btn of storePageBtns) {
   btn.addEventListener('click', () => setStorePage(btn.dataset.storePage));

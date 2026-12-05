@@ -213,6 +213,69 @@
       </div>
     </section>
 
+    <!-- Storefront Product Detail View (Image 2 style + Contact Owner) -->
+    <section id="store-product-detail-view" class="store-shell hidden" aria-labelledby="detail-title">
+      <div class="catalog-breadcrumb">
+        <button type="button" id="detail-crumb-home">Home</button>
+        <span aria-hidden="true">&rsaquo;</span>
+        <button type="button" id="detail-crumb-products">Products</button>
+        <span id="detail-crumb-cat-sep" aria-hidden="true">&rsaquo;</span>
+        <span id="detail-crumb-cat">Category</span>
+        <span aria-hidden="true">&rsaquo;</span>
+        <strong id="detail-crumb-title">Product</strong>
+      </div>
+
+      <div class="product-detail-head">
+        <h1 id="detail-title">Product Name</h1>
+        <span id="detail-avail-dot" class="status-dot status-dot-online" aria-hidden="true"></span>
+      </div>
+
+      <div class="product-detail-grid">
+        <div class="stack-md">
+          <div id="detail-media" class="product-detail-media"></div>
+          <div class="product-desc-box">
+            <span class="product-desc-tab">Description</span>
+            <p id="detail-desc" class="product-desc-body"></p>
+          </div>
+        </div>
+
+        <aside class="product-detail-card">
+          <div class="row-between">
+            <span id="detail-cat-badge" class="badge">Catalog</span>
+            <span id="detail-stock" class="product-stock">0 in stock</span>
+          </div>
+
+          <div class="stack-sm">
+            <span id="detail-orig-price" class="product-price-old hidden"></span>
+            <strong id="detail-price" style="font-size: 1.75rem; font-weight: 800; letter-spacing: -0.02em;">₱0.00</strong>
+          </div>
+
+          <div class="qty-row">
+            <span class="frame-meta">Quantity</span>
+            <div class="qty-stepper">
+              <button type="button" id="detail-qty-minus" class="qty-btn" aria-label="Decrease quantity">&minus;</button>
+              <span id="detail-qty-val" class="qty-value">1</span>
+              <button type="button" id="detail-qty-plus" class="qty-btn" aria-label="Increase quantity">+</button>
+            </div>
+          </div>
+
+          <div class="row-between">
+            <span class="frame-meta">Estimated total</span>
+            <strong id="detail-subtotal" class="product-price">₱0.00</strong>
+          </div>
+
+          <button type="button" id="detail-contact-btn" class="shop-btn-primary">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span>Contact Owner</span>
+          </button>
+
+          <button type="button" id="detail-back-btn" class="btn btn-ghost btn-sm">&larr; Back to Products</button>
+        </aside>
+      </div>
+    </section>
+
     <!-- Storefront FAQ / How It Works View -->
     <section id="store-faq-view" class="store-shell hidden" aria-labelledby="faq-heading">
       <div>
@@ -407,12 +470,26 @@
     </section>
   </main>
 
-  <footer class="site-footer">
+  <footer class="site-footer site-footer-clean" aria-hidden="true">
     <div class="footer-inner">
       <span></span>
-      <span id="connection-state">Ready</span>
+      <span id="connection-state"></span>
     </div>
   </footer>
+
+  <!-- Contact Owner Modal (Dynamic links from Admin Dashboard) -->
+  <dialog id="contact-owner-dialog" class="dialog-sm" closedby="any" aria-labelledby="contact-dialog-title">
+    <div class="dialog-header">
+      <h1 id="contact-dialog-title">Contact Owner</h1>
+      <form method="dialog">
+        <button type="submit" value="close" class="btn btn-sm">Close</button>
+      </form>
+    </div>
+    <div class="dialog-body stack-md">
+      <p id="contact-item-summary" class="subtitle"></p>
+      <div id="contact-links-list" class="contact-links-list"></div>
+    </div>
+  </dialog>
 
   <!-- Improved Native Help Popover -->
   <div id="client-help-popover" class="help-popover" popover="auto">

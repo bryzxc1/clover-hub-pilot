@@ -176,6 +176,14 @@ export function createPilotServer(options = {}) {
       description TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS contact_links (
+      id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      label TEXT NOT NULL,
+      url TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
   `);
 
   // Non-destructive migration for existing local SQLite databases
@@ -320,7 +328,10 @@ export function createPilotServer(options = {}) {
          ORDER BY p.created_at DESC`
       )
       .all();
-    return { categories, products };
+    const contacts = db
+      .prepare('SELECT id, platform, label, url, created_at AS createdAt FROM contact_links ORDER BY created_at ASC')
+      .all();
+    return { categories, products, contacts };
   }
 
   function listAllGroups() {
@@ -1500,7 +1511,7 @@ export function createPilotServer(options = {}) {
           const stock = Math.max(0, Math.floor(Number(body.stock) || 0));
           const categoryId = body.categoryId ? String(body.categoryId) : null;
           const imageUrl = sanitizeImageUrl(body.imageUrl);
-          const description = String(body.description || '').trim().slice(0, 500);
+          const description = String(body.description || '').trim().slice(0, 2000);
           if (!title) return sendJson(res, 400, { error: 'Product title is required.' });
           if (!Number.isFinite(price) || price < 0) return sendJson(res, 400, { error: 'Valid price is required.' });
           const originalPrice = Number.isFinite(origRaw) && origRaw > price ? origRaw : null;
@@ -1538,10 +1549,53 @@ export function createPilotServer(options = {}) {
             const stock = body.stock !== undefined ? Math.max(0, Math.floor(Number(body.stock) || 0)) : existing.stock;
             const categoryId = body.categoryId === '' || body.categoryId === null ? null : body.categoryId !== undefined ? String(body.categoryId) : existing.category_id;
             const imageUrl = body.imageUrl !== undefined ? sanitizeImageUrl(body.imageUrl) : existing.image_url;
-            const description = body.description !== undefined ? String(body.description || '').trim().slice(0, 500) : existing.description;
+            const description = body.description !== undefined ? String(body.description || '').trim().slice(0, 2000) : existing.description;
             db.prepare(
               `UPDATE products SET category_id = ?, title = ?, price = ?, original_price = ?, stock = ?, image_url = ?, description = ? WHERE id = ?`
             ).run(categoryId, title, price, originalPrice, stock, imageUrl, description, prodId);
+            return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+          }
+        }
+
+        // ---------------- ADMIN OWNER CONTACT LINKS ----------------
+        if (method === 'POST' && pathname === '/api/admin/contacts') {
+          const body = await readJson(req);
+          const platform = String(body.platform || 'Other').trim().slice(0, 32) || 'Other';
+          const label = String(body.label || '').trim().slice(0, 80);
+          const urlVal = String(body.url || '').trim().slice(0, 300);
+          if (!label || !urlVal) return sendJson(res, 400, { error: 'Label and link or handle are required.' });
+          if (/^\s*javascript:/i.test(urlVal) || /^\s*data:/i.test(urlVal)) {
+            return sendJson(res, 400, { error: 'Unsafe URL scheme rejected.' });
+          }
+          const id = crypto.randomUUID();
+          db.prepare('INSERT INTO contact_links (id, platform, label, url, created_at) VALUES (?, ?, ?, ?, ?)').run(
+            id,
+            platform,
+            label,
+            urlVal,
+            Date.now()
+          );
+          return sendJson(res, 201, { id, catalog: buildCatalog() });
+        }
+
+        const contactMatch = pathname.match(/^\/api\/admin\/contacts\/([^/]+)$/);
+        if (contactMatch) {
+          const cid = decodeURIComponent(contactMatch[1]);
+          const existing = db.prepare('SELECT * FROM contact_links WHERE id = ?').get(cid);
+          if (!existing) return sendJson(res, 404, { error: 'Contact link not found.' });
+          if (method === 'DELETE') {
+            db.prepare('DELETE FROM contact_links WHERE id = ?').run(cid);
+            return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+          }
+          if (method === 'PATCH') {
+            const body = await readJson(req);
+            const platform = typeof body.platform === 'string' && body.platform.trim() ? body.platform.trim().slice(0, 32) : existing.platform;
+            const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 80) : existing.label;
+            const urlVal = typeof body.url === 'string' && body.url.trim() ? body.url.trim().slice(0, 300) : existing.url;
+            if (/^\s*javascript:/i.test(urlVal) || /^\s*data:/i.test(urlVal)) {
+              return sendJson(res, 400, { error: 'Unsafe URL scheme rejected.' });
+            }
+            db.prepare('UPDATE contact_links SET platform = ?, label = ?, url = ? WHERE id = ?').run(platform, label, urlVal, cid);
             return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
           }
         }
