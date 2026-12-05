@@ -1,60 +1,60 @@
 /* =========================================================
-   Clover Hub Pilot Service — Deep-Green Emerald Design System
-   Dark (Default) & Light Theme · Matched to Figma Webshop
+   Songza Shop — Animated Emerald Glass Design System
+   Dark (Default) & Light Theme · High Contrast · Frosted Glass
    ========================================================= */
 
 :root {
   color-scheme: dark light;
 
-  /* Light Theme — Crisp Emerald Daylight */
-  --bg: #f1f7f5;
-  --aurora-1: rgba(112, 240, 187, 0.22);
-  --aurora-2: rgba(16, 185, 129, 0.10);
-  --aurora-3: rgba(41, 66, 63, 0.06);
+  /* Light Theme — Crisp Frosted Mint-Emerald Glass */
+  --bg: #eaf4f0;
+  --aurora-1: rgba(16, 185, 129, 0.22);
+  --aurora-2: rgba(45, 212, 191, 0.18);
+  --aurora-3: rgba(167, 243, 208, 0.45);
 
-  --glass-bg: #ffffff;
-  --glass-bg-strong: #eaf5f1;
-  --glass-bg-subtle: #f6fbf9;
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.78), rgba(242, 251, 247, 0.60));
+  --glass-bg-strong: linear-gradient(155deg, rgba(255, 255, 255, 0.88), rgba(230, 247, 240, 0.74));
+  --glass-bg-subtle: rgba(255, 255, 255, 0.56);
   --surface-solid: #ffffff;
 
-  --glass-border: #cde3dd;
-  --border: #cde3dd;
-  --border-strong: #94c4b7;
-  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-border: rgba(15, 76, 58, 0.14);
+  --border: rgba(15, 76, 58, 0.14);
+  --border-strong: rgba(5, 150, 105, 0.34);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(15, 76, 58, 0.04);
 
-  --shadow-sm: 0 2px 8px rgba(13, 21, 24, 0.05);
-  --shadow-md: 0 10px 28px rgba(13, 21, 24, 0.08);
-  --shadow-lg: 0 20px 48px rgba(13, 21, 24, 0.14);
+  --shadow-sm: 0 4px 14px rgba(10, 34, 28, 0.06), 0 1px 2px rgba(10, 34, 28, 0.04);
+  --shadow-md: 0 14px 36px rgba(10, 34, 28, 0.10), 0 2px 6px rgba(10, 34, 28, 0.05);
+  --shadow-lg: 0 24px 56px rgba(10, 34, 28, 0.16);
 
-  --text: #0f241f;
-  --text-muted: #4b6b63;
+  --text: #09211b;
+  --text-muted: #3d6157;
 
-  --pill-active-bg: #d9f5ea;
-  --pill-active-text: #047857;
+  --pill-active-bg: #059669;
+  --pill-active-text: #ffffff;
 
   --accent: #059669;
   --accent-hover: #047857;
   --accent-text: #ffffff;
-  --accent-soft: #d9f5ea;
+  --accent-soft: rgba(5, 150, 105, 0.13);
 
   --live: #0284c7;
   --live-soft: rgba(2, 132, 199, 0.14);
 
   --success: #047857;
-  --success-soft: rgba(16, 185, 129, 0.16);
+  --success-soft: rgba(16, 185, 129, 0.15);
 
   --warning: #b45309;
   --warning-soft: rgba(245, 158, 11, 0.16);
 
-  --danger: #b91c1c;
-  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger: #dc2626;
+  --danger-soft: rgba(239, 68, 68, 0.13);
 
   --radius-pill: 9999px;
-  --radius-sm: 0.5rem;
-  --radius-md: 0.875rem;
-  --radius-lg: 1.25rem;
+  --radius-sm: 0.55rem;
+  --radius-md: 0.95rem;
+  --radius-lg: 1.3rem;
 
-  --blur-glass: none;
+  --blur-glass: blur(22px) saturate(175%);
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
 
@@ -64,41 +64,41 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d1518;
-    --aurora-1: rgba(29, 59, 51, 0.38);
-    --aurora-2: rgba(18, 37, 38, 0.28);
-    --aurora-3: rgba(13, 21, 24, 0.25);
+    --bg: #081012;
+    --aurora-1: rgba(16, 185, 129, 0.24);
+    --aurora-2: rgba(52, 211, 153, 0.14);
+    --aurora-3: rgba(6, 78, 59, 0.36);
 
-    --glass-bg: #131f24;
-    --glass-bg-strong: #122526;
-    --glass-bg-subtle: #16252a;
-    --surface-solid: #131f24;
+    --glass-bg: linear-gradient(155deg, rgba(22, 42, 46, 0.70), rgba(12, 24, 28, 0.56));
+    --glass-bg-strong: linear-gradient(155deg, rgba(18, 46, 44, 0.80), rgba(11, 25, 28, 0.68));
+    --glass-bg-subtle: rgba(255, 255, 255, 0.048);
+    --surface-solid: #101e22;
 
-    --glass-border: #29423f;
-    --border: #29423f;
-    --border-strong: #386456;
-    --glass-rim: inset 0 1px 0 rgba(112, 240, 187, 0.05);
+    --glass-border: rgba(112, 240, 187, 0.17);
+    --border: rgba(112, 240, 187, 0.16);
+    --border-strong: rgba(112, 240, 187, 0.34);
+    --glass-rim: inset 0 1px 0 rgba(200, 255, 234, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
 
-    --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
-    --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.42);
-    --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.62);
+    --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
+    --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.46);
+    --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.66);
 
-    --text: #f0faf7;
-    --text-muted: #aec4bf;
+    --text: #f3fcf9;
+    --text-muted: #a6c4bd;
 
-    --pill-active-bg: #1d3b33;
+    --pill-active-bg: rgba(112, 240, 187, 0.17);
     --pill-active-text: #70f0bb;
 
     --accent: #70f0bb;
-    --accent-hover: #8df5ca;
-    --accent-text: #10231d;
-    --accent-soft: #1d3b33;
+    --accent-hover: #94f7ce;
+    --accent-text: #062118;
+    --accent-soft: rgba(112, 240, 187, 0.14);
 
     --live: #38bdf8;
     --live-soft: rgba(56, 189, 248, 0.18);
 
     --success: #70f0bb;
-    --success-soft: #1d3b33;
+    --success-soft: rgba(112, 240, 187, 0.15);
 
     --warning: #fbbf24;
     --warning-soft: rgba(245, 158, 11, 0.18);
@@ -110,41 +110,41 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0d1518;
-  --aurora-1: rgba(29, 59, 51, 0.38);
-  --aurora-2: rgba(18, 37, 38, 0.28);
-  --aurora-3: rgba(13, 21, 24, 0.25);
+  --bg: #081012;
+  --aurora-1: rgba(16, 185, 129, 0.24);
+  --aurora-2: rgba(52, 211, 153, 0.14);
+  --aurora-3: rgba(6, 78, 59, 0.36);
 
-  --glass-bg: #131f24;
-  --glass-bg-strong: #122526;
-  --glass-bg-subtle: #16252a;
-  --surface-solid: #131f24;
+  --glass-bg: linear-gradient(155deg, rgba(22, 42, 46, 0.70), rgba(12, 24, 28, 0.56));
+  --glass-bg-strong: linear-gradient(155deg, rgba(18, 46, 44, 0.80), rgba(11, 25, 28, 0.68));
+  --glass-bg-subtle: rgba(255, 255, 255, 0.048);
+  --surface-solid: #101e22;
 
-  --glass-border: #29423f;
-  --border: #29423f;
-  --border-strong: #386456;
-  --glass-rim: inset 0 1px 0 rgba(112, 240, 187, 0.05);
+  --glass-border: rgba(112, 240, 187, 0.17);
+  --border: rgba(112, 240, 187, 0.16);
+  --border-strong: rgba(112, 240, 187, 0.34);
+  --glass-rim: inset 0 1px 0 rgba(200, 255, 234, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
 
-  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.42);
-  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.62);
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.46);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.66);
 
-  --text: #f0faf7;
-  --text-muted: #aec4bf;
+  --text: #f3fcf9;
+  --text-muted: #a6c4bd;
 
-  --pill-active-bg: #1d3b33;
+  --pill-active-bg: rgba(112, 240, 187, 0.17);
   --pill-active-text: #70f0bb;
 
   --accent: #70f0bb;
-  --accent-hover: #8df5ca;
-  --accent-text: #10231d;
-  --accent-soft: #1d3b33;
+  --accent-hover: #94f7ce;
+  --accent-text: #062118;
+  --accent-soft: rgba(112, 240, 187, 0.14);
 
   --live: #38bdf8;
   --live-soft: rgba(56, 189, 248, 0.18);
 
   --success: #70f0bb;
-  --success-soft: #1d3b33;
+  --success-soft: rgba(112, 240, 187, 0.15);
 
   --warning: #fbbf24;
   --warning-soft: rgba(245, 158, 11, 0.18);
@@ -203,12 +203,86 @@ body {
   display: grid;
   grid-template-rows: auto 1fr auto;
   background-color: var(--bg);
-  /* Rich ambient aurora backdrop so frosted glass surfaces visibly refract light & depth */
   background-image:
-    radial-gradient(46rem 34rem at 10% 4%, var(--aurora-1), transparent 64%),
-    radial-gradient(44rem 36rem at 88% 8%, var(--aurora-2), transparent 64%),
-    radial-gradient(50rem 36rem at 52% 96%, var(--aurora-3), transparent 68%);
+    radial-gradient(48rem 34rem at 12% 6%, var(--aurora-1), transparent 64%),
+    radial-gradient(44rem 36rem at 88% 10%, var(--aurora-2), transparent 64%),
+    radial-gradient(52rem 38rem at 52% 96%, var(--aurora-3), transparent 68%);
   background-attachment: fixed;
+  position: relative;
+  overflow-x: clip;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: -12%;
+  pointer-events: none;
+  z-index: -1;
+  background:
+    radial-gradient(36rem 28rem at 22% 18%, var(--aurora-1), transparent 68%),
+    radial-gradient(32rem 26rem at 78% 72%, var(--aurora-2), transparent 68%);
+  animation: auroraFloat 18s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+@keyframes auroraFloat {
+  0% {
+    transform: translate3d(-1.5%, -1%, 0) scale(1);
+    opacity: 0.78;
+  }
+  100% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes themeIconPop {
+  0% {
+    transform: rotate(-75deg) scale(0.65);
+    opacity: 0.35;
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes heroGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(112, 240, 187, 0.08), var(--shadow-sm);
+  }
+  50% {
+    box-shadow: 0 0 24px 0 rgba(112, 240, 187, 0.22), var(--shadow-sm);
+  }
+}
+
+option {
+  background-color: var(--surface-solid);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  .store-shell,
+  .showcase-shell,
+  .dashboard-shell,
+  .shop-hero-badge,
+  .shop-icon-btn.is-popping .theme-icon {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 img,
@@ -1984,11 +2058,13 @@ dialog[open]::backdrop,
   max-inline-size: 1280px;
   margin-inline: auto;
   min-block-size: 4rem;
-  padding: 0.5rem 1rem;
-  border-radius: 14px;
+  padding: 0.5rem 0.95rem;
+  border-radius: 15px;
   background: var(--glass-bg);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-sm), var(--glass-rim);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2030,15 +2106,19 @@ dialog[open]::backdrop,
 }
 
 .shop-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font-size: 0.84rem;
   font-weight: 600;
-  padding: 0.5rem 0.9rem;
-  border-radius: 8px;
+  padding: 0.48rem 0.85rem;
+  border-radius: 9px;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  text-decoration: none;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
 }
 
 .shop-nav-link:hover {
@@ -2047,58 +2127,117 @@ dialog[open]::backdrop,
 }
 
 .shop-nav-link[aria-current="page"] {
-  background: var(--accent-soft);
+  background: var(--pill-active-bg);
   border-color: var(--border-strong);
-  color: var(--accent);
+  color: var(--pill-active-text);
 }
 
 .shop-nav-controls {
   display: flex;
   align-items: center;
   gap: 0.55rem;
+  flex-wrap: wrap;
 }
 
 .shop-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 2.25rem;
-  block-size: 2.25rem;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
+  inline-size: 2.3rem;
+  block-size: 2.3rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--glass-bg-subtle);
+  color: var(--text);
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
 }
 
 .shop-icon-btn:hover {
-  background: var(--glass-bg-subtle);
-  border-color: var(--border);
-  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(-1px);
 }
 
-.shop-access-btn {
+.shop-icon-btn.is-popping .theme-icon {
+  animation: themeIconPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Unified Navbar Access Code Input + Client/Admin Role Dropdown */
+.access-combo {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.5rem 0.9rem;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
+  gap: 0.25rem;
+  padding: 0.22rem;
+  border-radius: 10px;
   background: var(--glass-bg-subtle);
-  color: var(--text);
-  font-size: 0.84rem;
-  font-weight: 650;
-  cursor: pointer;
-  text-decoration: none;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--glass-rim);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.shop-access-btn:hover,
-.shop-access-btn[aria-current="page"] {
+.access-combo:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-rim);
+}
+
+.access-role-select {
+  border: 0;
+  border-radius: 7px;
   background: var(--accent-soft);
   color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.38rem 0.55rem;
+  cursor: pointer;
+  outline: none;
+}
+
+.access-combo-input {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-family: var(--font-mono);
+  inline-size: clamp(7.5rem, 13vw, 10.5rem);
+  padding: 0.34rem 0.45rem;
+  outline: none;
+}
+
+.access-combo-input::placeholder {
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  opacity: 0.82;
+}
+
+.access-combo-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 0.78rem;
+  font-weight: 750;
+  padding: 0.4rem 0.68rem;
+  cursor: pointer;
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+
+.access-combo-submit:hover {
+  background: var(--accent-hover);
+  transform: translateY(-1px);
+}
+
+.store-shell,
+.showcase-shell,
+.dashboard-shell {
+  animation: viewEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .store-shell {
@@ -2110,16 +2249,34 @@ dialog[open]::backdrop,
 
 .shop-hero {
   position: relative;
-  min-block-size: clamp(27rem, 58vh, 36.5rem);
-  padding: clamp(2rem, 5vw, 3.75rem) clamp(1.25rem, 4vw, 3rem);
-  border-radius: 20px;
+  min-block-size: clamp(29rem, 62vh, 38rem);
+  padding: clamp(2.25rem, 5vw, 4rem) clamp(1.25rem, 4vw, 3rem);
+  border-radius: 22px;
   background: var(--glass-bg-strong);
-  border: 1px solid var(--border);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
   overflow: hidden;
   display: grid;
   place-items: center;
   text-align: center;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg), var(--glass-rim);
+}
+
+.shop-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  animation: heroGlowPulse 4s ease-in-out infinite;
 }
 
 .shop-hero-bg {
@@ -2150,19 +2307,6 @@ dialog[open]::backdrop,
   gap: 1.2rem;
 }
 
-.shop-hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.42rem 0.78rem;
-  border-radius: 7px;
-  background: var(--accent-soft);
-  border: 1px solid var(--border-strong);
-  color: var(--accent);
-  font-size: 0.78rem;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-}
 
 .shop-hero-title {
   margin: 0;
@@ -2352,20 +2496,26 @@ dialog[open]::backdrop,
 
 .catalog-sidebar {
   background: var(--glass-bg);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 1.1rem;
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 15px;
+  box-shadow: var(--shadow-sm), var(--glass-rim);
+  padding: 1.15rem;
   display: grid;
   gap: 1.15rem;
 }
 
 .catalog-filter-label {
-  font-size: 0.7rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.72rem;
   font-weight: 750;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted);
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.55rem;
 }
 
 .catalog-cat-list {
@@ -2416,18 +2566,21 @@ dialog[open]::backdrop,
 
 .product-card {
   background: var(--glass-bg);
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 15px;
+  box-shadow: var(--shadow-sm), var(--glass-rim);
   overflow: hidden;
   display: grid;
   grid-template-rows: auto 1fr;
-  transition: border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
+  transition: border-color 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
 }
 
 .product-card:hover {
   border-color: var(--accent);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md), var(--glass-rim);
 }
 
 .product-thumb {
@@ -2539,9 +2692,58 @@ dialog[open]::backdrop,
 
 .faq-item {
   background: var(--glass-bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1rem 1.2rem;
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-sm), var(--glass-rim);
+  border-radius: 13px;
+  padding: 1.05rem 1.25rem;
+  transition: border-color 0.16s ease;
+}
+
+.faq-item[open] {
+  border-color: var(--border-strong);
+}
+
+/* Admin Polish Helpers */
+.stat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--text-muted);
+}
+
+.stat-icon-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.9rem;
+  block-size: 1.9rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.admin-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+#overview-panel:not(.hidden),
+#catalog-admin-panel:not(.hidden),
+#admin-workspace-grid:not(.hidden) {
+  animation: viewEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .faq-item summary {

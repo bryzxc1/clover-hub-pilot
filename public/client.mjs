@@ -145,7 +145,7 @@ function renderPublicShowcase(data) {
       Object.assign(document.createElement('strong'), { textContent: 'All Pilot Rigs Ready' }),
       Object.assign(document.createElement('p'), {
         className: 'subtitle',
-        textContent: 'No active game instances right now. Enter your client access code above or message Clover Hub Pilot to start a session.',
+        textContent: 'No active game instances right now. Enter your client access code above or message Songza Shop to start a session.',
       })
     );
     showcaseGrid.append(empty);
@@ -1208,7 +1208,7 @@ async function openByCode(rawCode) {
     renderDashboard(data);
     connectSse(data.code);
   } catch {
-    setServerError('Cannot reach Clover Hub Pilot server. Make sure server.mjs is running.');
+    setServerError('Cannot reach Songza Shop server. Make sure server.mjs is running.');
   } finally {
     lookupBtn.disabled = false;
   }
@@ -1315,7 +1315,7 @@ function renderCatalog() {
     } else {
       const ph = document.createElement('span');
       ph.className = 'frame-meta';
-      ph.textContent = p.categoryName || 'Clover Hub';
+      ph.textContent = p.categoryName || 'Songza Shop';
       thumb.append(ph);
     }
     if (p.categoryName) {
@@ -1443,6 +1443,62 @@ catalogResetBtn?.addEventListener('click', () => {
   if (catalogMaxPriceEl) catalogMaxPriceEl.value = '';
   if (catalogInStockEl) catalogInStockEl.checked = false;
   renderCatalog();
+});
+
+const navAccessForm = document.getElementById('nav-access-form');
+const navAccessRole = document.getElementById('nav-access-role');
+const navAccessInput = document.getElementById('nav-access-input');
+
+navAccessRole?.addEventListener('change', () => {
+  const isAdmin = navAccessRole.value === 'admin';
+  if (navAccessInput) {
+    navAccessInput.type = isAdmin ? 'password' : 'text';
+    navAccessInput.placeholder = isAdmin ? 'Admin Token' : 'PLT-XXXX-XXXX';
+    navAccessInput.value = '';
+    navAccessInput.focus();
+  }
+});
+
+navAccessForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const role = navAccessRole?.value || 'client';
+  const raw = (navAccessInput?.value || '').trim();
+
+  if (role === 'admin') {
+    if (!raw) {
+      location.href = '/admin';
+      return;
+    }
+    try {
+      const res = await fetch('/api/admin/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: raw }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(body.error || 'Invalid admin token.');
+        return;
+      }
+      navAccessInput.value = '';
+      location.href = '/admin';
+    } catch {
+      showToast('Cannot reach Songza Shop server.');
+    }
+    return;
+  }
+
+  // Default: Client Pilot Access Code
+  if (!raw) {
+    setStorePage('pilot');
+    return;
+  }
+  const code = raw.toUpperCase();
+  codeInput.value = code;
+  setStorePage('pilot');
+  await openByCode(code);
+  if (state.code) navAccessInput.value = '';
 });
 
 if (initialCode) {

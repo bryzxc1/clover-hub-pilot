@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" type="image/jpeg" href="/clover-logo.jpg">
-  <title>Clover Hub Pilot Service — Live Client Tracker</title>
+  <title>Songza Shop — Roblox Items &amp; Live Pilot Service</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -16,7 +16,7 @@
           <span class="shop-brand-logo" aria-hidden="true">
             <img src="/clover-logo.jpg" alt="" width="32" height="32">
           </span>
-          <span>Clover Hub Pilot Service</span>
+          <span>Songza Shop</span>
         </a>
 
         <div class="live-counter-pill" aria-label="Live pilot activity">
@@ -34,26 +34,58 @@
       </div>
 
       <nav class="shop-nav-links" aria-label="Primary">
-        <button type="button" id="nav-home-btn" class="shop-nav-link" data-store-page="home" aria-current="page">Home</button>
-        <button type="button" id="nav-products-btn" class="shop-nav-link" data-store-page="products">Products</button>
-        <button type="button" id="nav-faq-btn" class="shop-nav-link" data-store-page="faq">FAQ</button>
+        <button type="button" id="nav-home-btn" class="shop-nav-link" data-store-page="home" aria-current="page">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>
+          </svg>
+          <span>Home</span>
+        </button>
+        <button type="button" id="nav-products-btn" class="shop-nav-link" data-store-page="products">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>
+          </svg>
+          <span>Products</span>
+        </button>
+        <button type="button" id="nav-faq-btn" class="shop-nav-link" data-store-page="faq">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/>
+          </svg>
+          <span>FAQ</span>
+        </button>
       </nav>
 
       <div class="shop-nav-controls">
         <button type="button" id="theme-toggle-btn" class="shop-icon-btn" aria-label="Toggle color theme" title="Switch light / dark theme">
-          <img src="/assets/figma/sun-icon.svg" alt="" width="18" height="18">
+          <svg class="icon theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
         </button>
-        <button type="button" id="nav-access-code-btn" class="shop-access-btn" data-store-page="pilot">
-          <img src="/assets/figma/lock-icon.svg" alt="" width="14" height="14">
-          <span>Access Code</span>
-        </button>
-        <a href="/admin" class="shop-nav-link">Admin</a>
+
+        <form id="nav-access-form" class="access-combo" novalidate>
+          <select id="nav-access-role" class="access-role-select" aria-label="Access role">
+            <option value="client" selected>Client</option>
+            <option value="admin">Admin</option>
+          </select>
+          <input
+            id="nav-access-input"
+            type="text"
+            class="access-combo-input"
+            placeholder="PLT-XXXX-XXXX"
+            autocomplete="off"
+            aria-label="Enter client access code or admin token"
+          >
+          <button type="submit" id="nav-access-submit" class="access-combo-submit" title="Unlock access">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
+            </svg>
+          </button>
+        </form>
       </div>
     </div>
   </header>
 
   <main class="page-main">
-    <!-- Storefront Home View (Figma Deep-Green Design) -->
+    <!-- Storefront Home View (Emerald Glass Design) -->
     <section id="store-home-view" class="store-shell" aria-labelledby="hero-heading">
       <div class="shop-hero">
         <div class="shop-hero-bg" aria-hidden="true">
@@ -62,7 +94,7 @@
         <div class="shop-hero-content">
           <span class="shop-hero-badge">
             <img src="/assets/figma/spark-icon.svg" alt="" width="13" height="13">
-            <span>Roblox items &amp; pilots</span>
+            <span>Roblox items &amp; live pilots</span>
           </span>
 
           <h1 id="hero-heading" class="shop-hero-title">
@@ -70,7 +102,7 @@
           </h1>
 
           <p class="shop-hero-desc">
-            Clover Hub Pilot Service is your go-to spot for Roblox items and hands-on pilot services. We join your session, complete the grind, and hand your account back levelled, stocked and ready to play.
+            Songza Shop is your trusted hub for Roblox items and hands-on pilot services — complete with real-time live stream tracking, private access codes, and continuous session timers so you can monitor every grind with complete peace of mind.
           </p>
 
           <div class="shop-hero-actions">
@@ -91,34 +123,17 @@
             </span>
             <span class="shop-benefit-item">
               <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
-              <span>Verified pilot services</span>
+              <span>Live pilot monitoring</span>
             </span>
             <span class="shop-benefit-item">
               <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
-              <span>Safe, trusted checkout</span>
+              <span>Private access codes</span>
             </span>
             <span class="shop-benefit-item">
               <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
               <span>Friendly 1-on-1 support</span>
             </span>
           </div>
-        </div>
-      </div>
-
-      <div class="shop-reassurance">
-        <div class="shop-reassurance-left">
-          <span class="shop-lock-emblem" aria-hidden="true">
-            <img src="/assets/figma/lock-icon.svg" alt="" width="19" height="19">
-          </span>
-          <div class="stack-sm">
-            <strong>A store built around peace of mind</strong>
-            <span class="frame-meta">We keep things simple, transparent and fast so you can trust every purchase.</span>
-          </div>
-        </div>
-        <div class="shop-payment-marks" aria-label="Supported payment methods">
-          <span class="payment-pill">Wallet</span>
-          <span class="payment-pill">PayPal</span>
-          <span class="payment-pill">GCash</span>
         </div>
       </div>
     </section>
@@ -134,7 +149,7 @@
       <div class="catalog-head">
         <div>
           <h1 id="catalog-heading">All products</h1>
-          <p class="subtitle">Browse the full catalog.</p>
+          <p class="subtitle">Browse the full Songza Shop catalog.</p>
         </div>
         <span id="catalog-count" class="frame-meta">0 products</span>
       </div>
@@ -142,7 +157,12 @@
       <div class="catalog-layout">
         <aside class="catalog-sidebar" aria-label="Product filters">
           <div>
-            <p class="catalog-filter-label">Categories</p>
+            <p class="catalog-filter-label">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/>
+              </svg>
+              <span>Categories</span>
+            </p>
             <ul id="catalog-categories" class="catalog-cat-list">
               <li>
                 <button type="button" class="catalog-cat-btn is-active" data-cat-id="">All categories</button>
@@ -151,12 +171,22 @@
           </div>
 
           <div>
-            <label for="catalog-keyword" class="catalog-filter-label">Keyword</label>
-            <input id="catalog-keyword" type="search" class="input" placeholder="Search products">
+            <label for="catalog-keyword" class="catalog-filter-label">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+              </svg>
+              <span>Keyword</span>
+            </label>
+            <input id="catalog-keyword" type="search" class="input" placeholder="Filter by keyword">
           </div>
 
           <div>
-            <p class="catalog-filter-label">Your price</p>
+            <p class="catalog-filter-label">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>
+              </svg>
+              <span>Your price</span>
+            </p>
             <div class="price-range-row">
               <input id="catalog-min-price" type="number" min="0" step="1" class="input" placeholder="Min ₱" aria-label="Minimum price">
               <input id="catalog-max-price" type="number" min="0" step="1" class="input" placeholder="Max ₱" aria-label="Maximum price">
@@ -169,7 +199,12 @@
           </label>
 
           <div class="stack-sm">
-            <button type="button" id="catalog-apply-btn" class="shop-btn-primary">Apply filters</button>
+            <button type="button" id="catalog-apply-btn" class="shop-btn-primary">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+              <span>Apply filters</span>
+            </button>
             <button type="button" id="catalog-reset-btn" class="btn btn-ghost btn-sm">Reset filters</button>
           </div>
         </aside>
@@ -182,16 +217,16 @@
     <section id="store-faq-view" class="store-shell hidden" aria-labelledby="faq-heading">
       <div>
         <h1 id="faq-heading">How it works &amp; FAQ</h1>
-        <p class="subtitle">Everything you need to know about Clover Hub Pilot Service.</p>
+        <p class="subtitle">Everything you need to know about Songza Shop &amp; Live Pilot Service.</p>
       </div>
       <div class="faq-list">
         <details class="faq-item" open>
           <summary>How do I track my piloted Roblox account live?</summary>
-          <p>Click <strong>Access Code</strong> in the top bar and enter the private <code>PLT-XXXX-XXXX</code> code provided by the owner/admin. You can watch your account live, adjust FPS/Quality, and check your remaining session time anytime.</p>
+          <p>Enter your private <code>PLT-XXXX-XXXX</code> code in the top <strong>Client</strong> access box (or click the arrow button) to unlock your live accounts, adjust FPS/Quality, and check your remaining session time anytime.</p>
         </details>
         <details class="faq-item">
           <summary>How do I avail a product or pilot service?</summary>
-          <p>Browse our catalog under <strong>Products</strong> and contact the owner/admin directly to confirm availability, payment (GCash, PayPal, or Wallet), and schedule your session.</p>
+          <p>Browse our catalog under <strong>Products</strong> and contact the owner/admin directly to confirm availability, payment, and schedule your session.</p>
         </details>
         <details class="faq-item">
           <summary>Is my account screen private from other visitors?</summary>
@@ -381,7 +416,7 @@
 
   <!-- Improved Native Help Popover -->
   <div id="client-help-popover" class="help-popover" popover="auto">
-    <h2>Clover Hub Pilot Service — Client Guide</h2>
+    <h2>Songza Shop — Client Guide</h2>
     <div class="stack-sm">
       <div class="guide-section guide-cta">
         <strong>Need an Access Code?</strong>

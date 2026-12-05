@@ -1395,7 +1395,7 @@ async function unlockWithToken(token) {
     tokenInput.value = '';
     enterConsole();
   } catch {
-    authServerError.textContent = 'Cannot reach Clover Hub Pilot server.';
+    authServerError.textContent = 'Cannot reach Songza Shop server.';
     authServerError.classList.add('visible');
   }
 }
