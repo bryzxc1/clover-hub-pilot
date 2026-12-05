@@ -112,6 +112,7 @@
             </button>
             <button type="button" id="tab-groups" class="seg-btn" role="tab" aria-selected="false">Client Groups</button>
             <button type="button" id="tab-windows" class="seg-btn" role="tab" aria-selected="false">PC Windows</button>
+            <button type="button" id="tab-catalog" class="seg-btn" role="tab" aria-selected="false">Products</button>
           </div>
           <button type="button" id="toggle-codes-btn" class="btn btn-sm" aria-pressed="false" title="Show or hide all client access codes">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -180,6 +181,27 @@
           No instances match the current filter.
         </p>
         <div id="overview-grid" class="monitor-grid"></div>
+      </section>
+
+      <!-- Admin Catalog (Categories & Products Manager — Admin Side Only) -->
+      <section id="catalog-admin-panel" class="panel stack-md hidden" aria-labelledby="catalog-admin-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="catalog-admin-heading">Shop Products &amp; Categories (<span id="admin-products-count">0</span>)</h2>
+            <p class="subtitle">Manage categories and products shown on the public storefront.</p>
+          </div>
+          <button type="button" id="open-product-dialog-btn" class="btn btn-primary btn-sm">+ Add Product</button>
+        </div>
+
+        <form id="add-category-form" class="row-actions" novalidate>
+          <label for="new-category-input" class="visually-hidden">New category name</label>
+          <input id="new-category-input" type="text" class="input" maxlength="48" placeholder="Add game / category (e.g. Blox Fruits, Pilot Service)…" required>
+          <button type="submit" class="btn btn-sm">+ Add Category</button>
+        </form>
+
+        <div id="admin-categories-list" class="health-strip" aria-label="Shop categories"></div>
+
+        <div id="admin-products-grid" class="catalog-grid"></div>
       </section>
 
       <!-- Workspace Grid -->
@@ -343,6 +365,52 @@
       </li>
     </ul>
   </div>
+
+  <!-- Modal Dialog: Add / Edit Shop Product -->
+  <dialog id="product-dialog" class="dialog-sm" closedby="any" aria-labelledby="product-dialog-title">
+    <div class="dialog-header">
+      <h1 id="product-dialog-title">Add Product</h1>
+    </div>
+    <form id="product-form" class="dialog-body form-stack" novalidate>
+      <div class="field">
+        <label for="prod-title-input">Product Name</label>
+        <input id="prod-title-input" type="text" class="input" required maxlength="80" placeholder="e.g. 24h Pilot Service">
+      </div>
+      <div class="field">
+        <label for="prod-category-input">Category</label>
+        <select id="prod-category-input" class="input">
+          <option value="">Uncategorized</option>
+        </select>
+      </div>
+      <div class="price-range-row">
+        <div class="field">
+          <label for="prod-price-input">Price (₱)</label>
+          <input id="prod-price-input" type="number" min="0" step="0.01" class="input" required placeholder="60.00">
+        </div>
+        <div class="field">
+          <label for="prod-orig-price-input">Original Price (optional)</label>
+          <input id="prod-orig-price-input" type="number" min="0" step="0.01" class="input" placeholder="100.00">
+        </div>
+      </div>
+      <div class="field">
+        <label for="prod-stock-input">Stock</label>
+        <input id="prod-stock-input" type="number" min="0" step="1" class="input" value="1" required>
+      </div>
+      <div class="field">
+        <label for="prod-image-url-input">Image URL (or upload file below)</label>
+        <input id="prod-image-url-input" type="url" class="input" placeholder="https://…">
+        <input id="prod-image-file-input" type="file" accept="image/*" class="input">
+      </div>
+      <div class="field">
+        <label for="prod-desc-input">Description (optional)</label>
+        <textarea id="prod-desc-input" class="input" rows="2" maxlength="500" placeholder="Short details about this item or pilot package…"></textarea>
+      </div>
+      <div class="row-between">
+        <button type="button" id="cancel-product-btn" class="btn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Product</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Admin Watch Live Modal -->
   <dialog id="admin-watch-dialog" closedby="any" aria-labelledby="admin-watch-title">

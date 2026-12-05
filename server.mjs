@@ -94,7 +94,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
 };
 
 function parseCookies(cookieHeader) {
@@ -157,6 +157,24 @@ export function createPilotServer(options = {}) {
       frame_mime TEXT,
       frame_width INTEGER,
       frame_height INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS products (
+      id TEXT PRIMARY KEY,
+      category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      price REAL NOT NULL,
+      original_price REAL,
+      stock INTEGER NOT NULL DEFAULT 0,
+      image_url TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
     );
   `);
 
@@ -277,6 +295,32 @@ export function createPilotServer(options = {}) {
 
   function listAllInstances() {
     return db.prepare('SELECT * FROM instances ORDER BY is_online DESC, label ASC').all();
+  }
+
+  function sanitizeImageUrl(raw) {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    if (val.startsWith('https://') || val.startsWith('http://') || val.startsWith('/') || val.startsWith('data:image/')) {
+      return val.slice(0, 1_800_000);
+    }
+    return '';
+  }
+
+  function buildCatalog() {
+    const categories = db
+      .prepare('SELECT id, name, created_at AS createdAt FROM categories ORDER BY name COLLATE NOCASE ASC')
+      .all();
+    const products = db
+      .prepare(
+        `SELECT p.id, p.category_id AS categoryId, c.name AS categoryName, p.title, p.price,
+                p.original_price AS originalPrice, p.stock, p.image_url AS imageUrl,
+                p.description, p.created_at AS createdAt
+         FROM products p
+         LEFT JOIN categories c ON c.id = p.category_id
+         ORDER BY p.created_at DESC`
+      )
+      .all();
+    return { categories, products };
   }
 
   function listAllGroups() {
@@ -824,8 +868,8 @@ export function createPilotServer(options = {}) {
     });
   }
 
-  async function readJson(req) {
-    const buf = await readBody(req, 256 * 1024);
+  async function readJson(req, maxBytes = 256 * 1024) {
+    const buf = await readBody(req, maxBytes);
     if (!buf.length) return {};
     try {
       return JSON.parse(buf.toString('utf8'));
@@ -904,6 +948,10 @@ export function createPilotServer(options = {}) {
 
       if (method === 'GET' && pathname === '/api/public/showcase') {
         return sendJson(res, 200, buildPublicShowcase());
+      }
+
+      if (method === 'GET' && pathname === '/api/public/catalog') {
+        return sendJson(res, 200, buildCatalog());
       }
 
       if (method === 'GET' && pathname === '/api/public/events') {
@@ -1418,6 +1466,83 @@ export function createPilotServer(options = {}) {
               broadcastAdminState();
             }
             return sendJson(res, 200, { ok: true });
+          }
+        }
+
+        // ---------------- ADMIN CATALOG (CATEGORIES & PRODUCTS) ----------------
+        if (method === 'GET' && pathname === '/api/admin/catalog') {
+          return sendJson(res, 200, buildCatalog());
+        }
+
+        if (method === 'POST' && pathname === '/api/admin/categories') {
+          const body = await readJson(req);
+          const name = String(body.name || '').trim().slice(0, 48);
+          if (!name) return sendJson(res, 400, { error: 'Category name is required.' });
+          const existing = db.prepare('SELECT id FROM categories WHERE LOWER(name) = LOWER(?)').get(name);
+          if (existing) return sendJson(res, 409, { error: 'Category already exists.' });
+          const id = crypto.randomUUID();
+          db.prepare('INSERT INTO categories (id, name, created_at) VALUES (?, ?, ?)').run(id, name, Date.now());
+          return sendJson(res, 201, { id, name, catalog: buildCatalog() });
+        }
+
+        const catMatch = pathname.match(/^\/api\/admin\/categories\/([^/]+)$/);
+        if (catMatch && method === 'DELETE') {
+          const catId = decodeURIComponent(catMatch[1]);
+          db.prepare('DELETE FROM categories WHERE id = ?').run(catId);
+          return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+        }
+
+        if (method === 'POST' && pathname === '/api/admin/products') {
+          const body = await readJson(req, 2 * 1024 * 1024);
+          const title = String(body.title || '').trim().slice(0, 80);
+          const price = Number(body.price);
+          const origRaw = body.originalPrice !== undefined && body.originalPrice !== null && body.originalPrice !== '' ? Number(body.originalPrice) : null;
+          const stock = Math.max(0, Math.floor(Number(body.stock) || 0));
+          const categoryId = body.categoryId ? String(body.categoryId) : null;
+          const imageUrl = sanitizeImageUrl(body.imageUrl);
+          const description = String(body.description || '').trim().slice(0, 500);
+          if (!title) return sendJson(res, 400, { error: 'Product title is required.' });
+          if (!Number.isFinite(price) || price < 0) return sendJson(res, 400, { error: 'Valid price is required.' });
+          const originalPrice = Number.isFinite(origRaw) && origRaw > price ? origRaw : null;
+          if (categoryId && !db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId)) {
+            return sendJson(res, 400, { error: 'Selected category not found.' });
+          }
+          const id = crypto.randomUUID();
+          db.prepare(
+            `INSERT INTO products (id, category_id, title, price, original_price, stock, image_url, description, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(id, categoryId, title, price, originalPrice, stock, imageUrl, description, Date.now());
+          return sendJson(res, 201, { id, catalog: buildCatalog() });
+        }
+
+        const prodMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)$/);
+        if (prodMatch) {
+          const prodId = decodeURIComponent(prodMatch[1]);
+          const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(prodId);
+          if (!existing) return sendJson(res, 404, { error: 'Product not found.' });
+
+          if (method === 'DELETE') {
+            db.prepare('DELETE FROM products WHERE id = ?').run(prodId);
+            return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+          }
+
+          if (method === 'PATCH') {
+            const body = await readJson(req, 2 * 1024 * 1024);
+            const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : existing.title;
+            const price = body.price !== undefined && Number.isFinite(Number(body.price)) && Number(body.price) >= 0 ? Number(body.price) : existing.price;
+            let originalPrice = existing.original_price;
+            if (body.originalPrice !== undefined) {
+              const r = body.originalPrice === null || body.originalPrice === '' ? null : Number(body.originalPrice);
+              originalPrice = Number.isFinite(r) && r > price ? r : null;
+            }
+            const stock = body.stock !== undefined ? Math.max(0, Math.floor(Number(body.stock) || 0)) : existing.stock;
+            const categoryId = body.categoryId === '' || body.categoryId === null ? null : body.categoryId !== undefined ? String(body.categoryId) : existing.category_id;
+            const imageUrl = body.imageUrl !== undefined ? sanitizeImageUrl(body.imageUrl) : existing.image_url;
+            const description = body.description !== undefined ? String(body.description || '').trim().slice(0, 500) : existing.description;
+            db.prepare(
+              `UPDATE products SET category_id = ?, title = ?, price = ?, original_price = ?, stock = ?, image_url = ?, description = ? WHERE id = ?`
+            ).run(categoryId, title, price, originalPrice, stock, imageUrl, description, prodId);
+            return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
           }
         }
       }

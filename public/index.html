@@ -9,20 +9,16 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="site-header">
-    <div class="header-inner">
+  <header class="shop-header">
+    <div class="shop-nav-bar">
       <div class="brand-cluster">
-        <a href="/" class="brand">
-          <span class="brand-mark" aria-hidden="true">
-            <img src="/clover-logo.jpg" alt="" width="38" height="38">
+        <a href="/" id="brand-home-link" class="shop-brand">
+          <span class="shop-brand-logo" aria-hidden="true">
+            <img src="/clover-logo.jpg" alt="" width="32" height="32">
           </span>
-          <span>
-            Clover Hub Pilot Service
-            <span class="brand-sub">Live Client Portal</span>
-          </span>
+          <span>Clover Hub Pilot Service</span>
         </a>
 
-        <!-- RoALT-style Live Activity Counter Pill -->
         <div class="live-counter-pill" aria-label="Live pilot activity">
           <span class="counter-item" title="Active pilot clients">
             <span id="header-agent-dot" class="status-dot status-dot-online" aria-hidden="true"></span>
@@ -37,43 +33,179 @@
         </div>
       </div>
 
-      <nav class="header-nav" aria-label="Primary">
-        <ul>
-          <li>
-            <div class="segmented" role="group" aria-label="Color theme">
-              <button type="button" id="theme-light-btn" class="seg-btn" aria-pressed="true" aria-label="Light theme">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-                </svg>
-                <span>Light</span>
-              </button>
-              <button type="button" id="theme-dark-btn" class="seg-btn" aria-pressed="false" aria-label="Dark theme">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-                </svg>
-                <span>Dark</span>
-              </button>
-            </div>
-          </li>
-          <li>
-            <button type="button" class="btn btn-sm" popovertarget="client-help-popover">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/>
-              </svg>
-              <span>Guide</span>
-            </button>
-          </li>
-          <li>
-            <a href="/admin" class="btn btn-sm">Admin</a>
-          </li>
-        </ul>
+      <nav class="shop-nav-links" aria-label="Primary">
+        <button type="button" id="nav-home-btn" class="shop-nav-link" data-store-page="home" aria-current="page">Home</button>
+        <button type="button" id="nav-products-btn" class="shop-nav-link" data-store-page="products">Products</button>
+        <button type="button" id="nav-faq-btn" class="shop-nav-link" data-store-page="faq">FAQ</button>
       </nav>
+
+      <div class="shop-nav-controls">
+        <button type="button" id="theme-toggle-btn" class="shop-icon-btn" aria-label="Toggle color theme" title="Switch light / dark theme">
+          <img src="/assets/figma/sun-icon.svg" alt="" width="18" height="18">
+        </button>
+        <button type="button" id="nav-access-code-btn" class="shop-access-btn" data-store-page="pilot">
+          <img src="/assets/figma/lock-icon.svg" alt="" width="14" height="14">
+          <span>Access Code</span>
+        </button>
+        <a href="/admin" class="shop-nav-link">Admin</a>
+      </div>
     </div>
   </header>
 
   <main class="page-main">
-    <!-- Public 4x4 Locked Pilot Showcase Landing -->
-    <section id="code-entry-view" class="showcase-shell" aria-labelledby="entry-heading">
+    <!-- Storefront Home View (Figma Deep-Green Design) -->
+    <section id="store-home-view" class="store-shell" aria-labelledby="hero-heading">
+      <div class="shop-hero">
+        <div class="shop-hero-bg" aria-hidden="true">
+          <img src="/assets/figma/deep-green-glow-grid.svg" alt="" width="1184" height="590">
+        </div>
+        <div class="shop-hero-content">
+          <span class="shop-hero-badge">
+            <img src="/assets/figma/spark-icon.svg" alt="" width="13" height="13">
+            <span>Roblox items &amp; pilots</span>
+          </span>
+
+          <h1 id="hero-heading" class="shop-hero-title">
+            Level up your<br>Roblox account<br>without the grind
+          </h1>
+
+          <p class="shop-hero-desc">
+            Clover Hub Pilot Service is your go-to spot for Roblox items and hands-on pilot services. We join your session, complete the grind, and hand your account back levelled, stocked and ready to play.
+          </p>
+
+          <div class="shop-hero-actions">
+            <button type="button" id="hero-browse-btn" class="shop-btn-primary">
+              <img src="/assets/figma/wand-icon.svg" alt="" width="17" height="17">
+              <span>Browse products</span>
+            </button>
+            <button type="button" id="hero-how-btn" class="shop-btn-secondary">
+              <img src="/assets/figma/game-icon.svg" alt="" width="17" height="17">
+              <span>How it works</span>
+            </button>
+          </div>
+
+          <div class="shop-benefits">
+            <span class="shop-benefit-item">
+              <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
+              <span>Instant item delivery</span>
+            </span>
+            <span class="shop-benefit-item">
+              <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
+              <span>Verified pilot services</span>
+            </span>
+            <span class="shop-benefit-item">
+              <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
+              <span>Safe, trusted checkout</span>
+            </span>
+            <span class="shop-benefit-item">
+              <img src="/assets/figma/check-icon.svg" alt="" width="14" height="14">
+              <span>Friendly 1-on-1 support</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="shop-reassurance">
+        <div class="shop-reassurance-left">
+          <span class="shop-lock-emblem" aria-hidden="true">
+            <img src="/assets/figma/lock-icon.svg" alt="" width="19" height="19">
+          </span>
+          <div class="stack-sm">
+            <strong>A store built around peace of mind</strong>
+            <span class="frame-meta">We keep things simple, transparent and fast so you can trust every purchase.</span>
+          </div>
+        </div>
+        <div class="shop-payment-marks" aria-label="Supported payment methods">
+          <span class="payment-pill">Wallet</span>
+          <span class="payment-pill">PayPal</span>
+          <span class="payment-pill">GCash</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Storefront Products Catalog View (Dynamic from Admin — zero hardcoded example games) -->
+    <section id="store-products-view" class="store-shell hidden" aria-labelledby="catalog-heading">
+      <div class="catalog-breadcrumb">
+        <button type="button" id="crumb-home-btn">Home</button>
+        <span aria-hidden="true">&rsaquo;</span>
+        <strong>Products</strong>
+      </div>
+
+      <div class="catalog-head">
+        <div>
+          <h1 id="catalog-heading">All products</h1>
+          <p class="subtitle">Browse the full catalog.</p>
+        </div>
+        <span id="catalog-count" class="frame-meta">0 products</span>
+      </div>
+
+      <div class="catalog-layout">
+        <aside class="catalog-sidebar" aria-label="Product filters">
+          <div>
+            <p class="catalog-filter-label">Categories</p>
+            <ul id="catalog-categories" class="catalog-cat-list">
+              <li>
+                <button type="button" class="catalog-cat-btn is-active" data-cat-id="">All categories</button>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <label for="catalog-keyword" class="catalog-filter-label">Keyword</label>
+            <input id="catalog-keyword" type="search" class="input" placeholder="Search products">
+          </div>
+
+          <div>
+            <p class="catalog-filter-label">Your price</p>
+            <div class="price-range-row">
+              <input id="catalog-min-price" type="number" min="0" step="1" class="input" placeholder="Min ₱" aria-label="Minimum price">
+              <input id="catalog-max-price" type="number" min="0" step="1" class="input" placeholder="Max ₱" aria-label="Maximum price">
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input id="catalog-in-stock" type="checkbox">
+            <span>In stock only</span>
+          </label>
+
+          <div class="stack-sm">
+            <button type="button" id="catalog-apply-btn" class="shop-btn-primary">Apply filters</button>
+            <button type="button" id="catalog-reset-btn" class="btn btn-ghost btn-sm">Reset filters</button>
+          </div>
+        </aside>
+
+        <div id="catalog-grid" class="catalog-grid" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- Storefront FAQ / How It Works View -->
+    <section id="store-faq-view" class="store-shell hidden" aria-labelledby="faq-heading">
+      <div>
+        <h1 id="faq-heading">How it works &amp; FAQ</h1>
+        <p class="subtitle">Everything you need to know about Clover Hub Pilot Service.</p>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item" open>
+          <summary>How do I track my piloted Roblox account live?</summary>
+          <p>Click <strong>Access Code</strong> in the top bar and enter the private <code>PLT-XXXX-XXXX</code> code provided by the owner/admin. You can watch your account live, adjust FPS/Quality, and check your remaining session time anytime.</p>
+        </details>
+        <details class="faq-item">
+          <summary>How do I avail a product or pilot service?</summary>
+          <p>Browse our catalog under <strong>Products</strong> and contact the owner/admin directly to confirm availability, payment (GCash, PayPal, or Wallet), and schedule your session.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Is my account screen private from other visitors?</summary>
+          <p>Yes. Every client session is locked behind a unique access code. Visitors without your code cannot view your game window or username.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Does my pilot timer pause or stop unexpectedly?</summary>
+          <p>Once your session is scheduled with an end date and time, the timer counts down continuously until completion so you always know the exact end time.</p>
+        </details>
+      </div>
+    </section>
+
+    <!-- Public Locked Pilot Showcase & Access Code Entry (opened via Access Code button) -->
+    <section id="code-entry-view" class="showcase-shell hidden" aria-labelledby="entry-heading">
       <div class="panel showcase-hero">
         <div class="stack-sm">
           <div class="row-actions">

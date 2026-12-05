@@ -22,14 +22,35 @@ const adminConnState = document.getElementById('admin-conn-state');
 
 const workspaceGrid = document.getElementById('admin-workspace-grid');
 const overviewPanel = document.getElementById('overview-panel');
+const catalogAdminPanel = document.getElementById('catalog-admin-panel');
 const groupsPanel = document.getElementById('groups-panel');
 const windowsPanel = document.getElementById('windows-panel');
 const tabSplit = document.getElementById('tab-split');
 const tabOverview = document.getElementById('tab-overview');
 const tabGroups = document.getElementById('tab-groups');
 const tabWindows = document.getElementById('tab-windows');
+const tabCatalog = document.getElementById('tab-catalog');
 const overviewAlertPill = document.getElementById('overview-alert-pill');
 const toggleCodesBtn = document.getElementById('toggle-codes-btn');
+
+const adminProductsCount = document.getElementById('admin-products-count');
+const addCategoryForm = document.getElementById('add-category-form');
+const newCategoryInput = document.getElementById('new-category-input');
+const adminCategoriesList = document.getElementById('admin-categories-list');
+const adminProductsGrid = document.getElementById('admin-products-grid');
+const openProductDialogBtn = document.getElementById('open-product-dialog-btn');
+const productDialog = document.getElementById('product-dialog');
+const productDialogTitle = document.getElementById('product-dialog-title');
+const productForm = document.getElementById('product-form');
+const cancelProductBtn = document.getElementById('cancel-product-btn');
+const prodTitleInput = document.getElementById('prod-title-input');
+const prodCategoryInput = document.getElementById('prod-category-input');
+const prodPriceInput = document.getElementById('prod-price-input');
+const prodOrigPriceInput = document.getElementById('prod-orig-price-input');
+const prodStockInput = document.getElementById('prod-stock-input');
+const prodImageUrlInput = document.getElementById('prod-image-url-input');
+const prodImageFileInput = document.getElementById('prod-image-file-input');
+const prodDescInput = document.getElementById('prod-desc-input');
 
 const overviewCountEl = document.getElementById('overview-count');
 const overviewHealthBadge = document.getElementById('overview-health-badge');
@@ -176,23 +197,27 @@ toggleCodesBtn?.addEventListener('click', () => {
 sessionStorage.removeItem('pilothub_admin_token');
 
 function setAdminView(view) {
-  state.activeView = ['split', 'overview', 'groups', 'windows'].includes(view) ? view : 'split';
+  state.activeView = ['split', 'overview', 'groups', 'windows', 'catalog'].includes(view) ? view : 'split';
   localStorage.setItem('clover_admin_view', state.activeView);
   workspaceGrid.dataset.view = state.activeView;
   tabSplit.setAttribute('aria-selected', String(state.activeView === 'split'));
   tabOverview.setAttribute('aria-selected', String(state.activeView === 'overview'));
   tabGroups.setAttribute('aria-selected', String(state.activeView === 'groups'));
   tabWindows.setAttribute('aria-selected', String(state.activeView === 'windows'));
+  tabCatalog?.setAttribute('aria-selected', String(state.activeView === 'catalog'));
 
   const isOverview = state.activeView === 'overview';
+  const isCatalog = state.activeView === 'catalog';
   overviewPanel.classList.toggle('hidden', !isOverview);
-  workspaceGrid.classList.toggle('hidden', isOverview);
+  catalogAdminPanel?.classList.toggle('hidden', !isCatalog);
+  workspaceGrid.classList.toggle('hidden', isOverview || isCatalog);
   groupsPanel.classList.toggle('hidden', state.activeView === 'windows');
   windowsPanel.classList.toggle('hidden', state.activeView === 'groups');
 
   if (state.authenticated) {
     syncAdminMonitor();
     if (isOverview) renderOverview(true);
+    if (isCatalog) refreshAdminCatalog();
   }
 }
 
@@ -201,6 +226,7 @@ tabSplit.addEventListener('click', () => setAdminView('split'));
 tabOverview.addEventListener('click', () => setAdminView('overview'));
 tabGroups.addEventListener('click', () => setAdminView('groups'));
 tabWindows.addEventListener('click', () => setAdminView('windows'));
+tabCatalog?.addEventListener('click', () => setAdminView('catalog'));
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -1340,6 +1366,7 @@ function enterConsole() {
   refreshAdminState();
   connectAdminSse();
   syncAdminMonitor();
+  if (state.activeView === 'catalog') refreshAdminCatalog();
   clearInterval(state.pollTimer);
   // Resilience fallback: if any proxy/tunnel buffers SSE, keep Admin UI synced every 4s
   state.pollTimer = setInterval(() => {
@@ -1416,3 +1443,272 @@ fetch('/api/admin/session', { credentials: 'same-origin' })
     if (data?.authenticated) enterConsole();
   })
   .catch(() => {});
+
+// ---------------- ADMIN PRODUCTS & CATEGORIES MANAGER ----------------
+const adminCatalogState = {
+  categories: [],
+  products: [],
+  editingProductId: null,
+  uploadedImageData: '',
+};
+
+function formatPeso(amount) {
+  const num = Number(amount) || 0;
+  return `₱${num.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function populateCategorySelect(selectedId = '') {
+  if (!prodCategoryInput) return;
+  prodCategoryInput.replaceChildren();
+  const noneOpt = document.createElement('option');
+  noneOpt.value = '';
+  noneOpt.textContent = 'Uncategorized';
+  prodCategoryInput.append(noneOpt);
+  for (const cat of adminCatalogState.categories) {
+    const opt = document.createElement('option');
+    opt.value = cat.id;
+    opt.textContent = cat.name;
+    prodCategoryInput.append(opt);
+  }
+  prodCategoryInput.value = selectedId || '';
+}
+
+function renderAdminCatalog() {
+  if (!adminProductsGrid || !adminCategoriesList) return;
+  adminProductsCount.textContent = String(adminCatalogState.products.length);
+
+  adminCategoriesList.replaceChildren();
+  if (adminCatalogState.categories.length === 0) {
+    const hint = document.createElement('span');
+    hint.className = 'frame-meta';
+    hint.textContent = 'No categories yet — add your first game or service category above.';
+    adminCategoriesList.append(hint);
+  } else {
+    for (const cat of adminCatalogState.categories) {
+      const chip = document.createElement('span');
+      chip.className = 'machine-chip';
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'icon-eye-btn';
+      del.title = `Delete ${cat.name}`;
+      del.setAttribute('aria-label', `Delete category ${cat.name}`);
+      del.append(createIcon('x'));
+      del.addEventListener('click', async () => {
+        try {
+          const res = await api(`/api/admin/categories/${encodeURIComponent(cat.id)}`, { method: 'DELETE' });
+          if (res.catalog) {
+            adminCatalogState.categories = res.catalog.categories;
+            adminCatalogState.products = res.catalog.products;
+            renderAdminCatalog();
+          }
+          showToast(`Removed category ${cat.name}`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      chip.append(document.createTextNode(cat.name), del);
+      adminCategoriesList.append(chip);
+    }
+  }
+
+  adminProductsGrid.replaceChildren();
+  if (adminCatalogState.products.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'catalog-empty';
+    const strong = document.createElement('strong');
+    strong.textContent = 'No products yet';
+    const sub = document.createElement('span');
+    sub.textContent = 'Click + Add Product to publish an item or pilot package to the storefront.';
+    empty.append(strong, sub);
+    adminProductsGrid.append(empty);
+    return;
+  }
+
+  for (const p of adminCatalogState.products) {
+    const card = document.createElement('article');
+    card.className = 'product-card';
+
+    const thumb = document.createElement('div');
+    thumb.className = 'product-thumb';
+    if (p.imageUrl) {
+      const img = document.createElement('img');
+      img.src = p.imageUrl;
+      img.alt = p.title;
+      thumb.append(img);
+    } else {
+      const ph = document.createElement('span');
+      ph.className = 'frame-meta';
+      ph.textContent = p.categoryName || 'No Image';
+      thumb.append(ph);
+    }
+    if (p.categoryName) {
+      const tag = document.createElement('span');
+      tag.className = 'product-cat-tag';
+      tag.textContent = p.categoryName;
+      thumb.append(tag);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'product-body';
+
+    const title = document.createElement('h3');
+    title.className = 'product-title';
+    title.textContent = p.title;
+
+    const footer = document.createElement('div');
+    footer.className = 'product-footer';
+    const stock = document.createElement('span');
+    stock.className = Number(p.stock) > 0 ? 'product-stock' : 'product-stock is-out';
+    stock.textContent = `${p.stock} in stock`;
+
+    const prices = document.createElement('div');
+    prices.className = 'product-prices';
+    if (p.originalPrice && Number(p.originalPrice) > Number(p.price)) {
+      const oldP = document.createElement('span');
+      oldP.className = 'product-price-old';
+      oldP.textContent = formatPeso(p.originalPrice);
+      prices.append(oldP);
+    }
+    const curP = document.createElement('span');
+    curP.className = 'product-price';
+    curP.textContent = formatPeso(p.price);
+    prices.append(curP);
+    footer.append(stock, prices);
+
+    const actions = document.createElement('div');
+    actions.className = 'row-between';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn btn-sm';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => openProductModal(p));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-danger btn-sm';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async () => {
+      try {
+        const res = await api(`/api/admin/products/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+        if (res.catalog) {
+          adminCatalogState.categories = res.catalog.categories;
+          adminCatalogState.products = res.catalog.products;
+          renderAdminCatalog();
+        }
+        showToast(`Deleted ${p.title}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    actions.append(editBtn, delBtn);
+
+    body.append(title, footer, actions);
+    card.append(thumb, body);
+    adminProductsGrid.append(card);
+  }
+}
+
+async function refreshAdminCatalog() {
+  if (!state.authenticated) return;
+  try {
+    const res = await fetch('/api/admin/catalog', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    adminCatalogState.categories = Array.isArray(data.categories) ? data.categories : [];
+    adminCatalogState.products = Array.isArray(data.products) ? data.products : [];
+    renderAdminCatalog();
+  } catch {
+    // ignore transient error
+  }
+}
+
+function openProductModal(product = null) {
+  adminCatalogState.editingProductId = product ? product.id : null;
+  adminCatalogState.uploadedImageData = '';
+  productForm.reset();
+  productDialogTitle.textContent = product ? 'Edit Product' : 'Add Product';
+  populateCategorySelect(product?.categoryId || '');
+  if (product) {
+    prodTitleInput.value = product.title || '';
+    prodPriceInput.value = String(product.price ?? '');
+    prodOrigPriceInput.value = product.originalPrice != null ? String(product.originalPrice) : '';
+    prodStockInput.value = String(product.stock ?? 0);
+    prodImageUrlInput.value = product.imageUrl && !product.imageUrl.startsWith('data:') ? product.imageUrl : '';
+    if (product.imageUrl?.startsWith('data:')) adminCatalogState.uploadedImageData = product.imageUrl;
+    prodDescInput.value = product.description || '';
+  }
+  productDialog.showModal();
+}
+
+openProductDialogBtn?.addEventListener('click', () => openProductModal(null));
+cancelProductBtn?.addEventListener('click', () => productDialog.close());
+
+prodImageFileInput?.addEventListener('change', () => {
+  const file = prodImageFileInput.files?.[0];
+  if (!file) return;
+  if (file.size > 1_200_000) {
+    showToast('Image too large (max 1.2 MB).');
+    prodImageFileInput.value = '';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    adminCatalogState.uploadedImageData = String(reader.result || '');
+    showToast(`Attached image: ${file.name}`);
+  };
+  reader.readAsDataURL(file);
+});
+
+addCategoryForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = newCategoryInput.value.trim();
+  if (!name) return;
+  try {
+    const res = await api('/api/admin/categories', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    newCategoryInput.value = '';
+    if (res.catalog) {
+      adminCatalogState.categories = res.catalog.categories;
+      adminCatalogState.products = res.catalog.products;
+      renderAdminCatalog();
+    }
+    showToast(`Added category ${name}`);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+productForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!productForm.checkValidity()) {
+    productForm.reportValidity();
+    return;
+  }
+  const payload = {
+    title: prodTitleInput.value.trim(),
+    categoryId: prodCategoryInput.value || null,
+    price: Number(prodPriceInput.value),
+    originalPrice: prodOrigPriceInput.value !== '' ? Number(prodOrigPriceInput.value) : null,
+    stock: Number(prodStockInput.value) || 0,
+    imageUrl: adminCatalogState.uploadedImageData || prodImageUrlInput.value.trim(),
+    description: prodDescInput.value.trim(),
+  };
+  try {
+    const isEdit = Boolean(adminCatalogState.editingProductId);
+    const url = isEdit
+      ? `/api/admin/products/${encodeURIComponent(adminCatalogState.editingProductId)}`
+      : '/api/admin/products';
+    const res = await api(url, { method: isEdit ? 'PATCH' : 'POST', body: JSON.stringify(payload) });
+    if (res.catalog) {
+      adminCatalogState.categories = res.catalog.categories;
+      adminCatalogState.products = res.catalog.products;
+      renderAdminCatalog();
+    }
+    productDialog.close();
+    showToast(isEdit ? 'Updated product.' : 'Published product.');
+  } catch (err) {
+    showToast(err.message);
+  }
+});

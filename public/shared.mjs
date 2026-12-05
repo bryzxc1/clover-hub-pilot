@@ -44,8 +44,7 @@ export function createIcon(name, className = 'icon') {
 
 export function initThemeToggle(lightBtnId = 'theme-light-btn', darkBtnId = 'theme-dark-btn') {
   const saved = localStorage.getItem('clover_pilot_theme');
-  const systemDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-  const initial = saved === 'light' || saved === 'dark' ? saved : systemDark ? 'dark' : 'light';
+  const initial = saved === 'light' || saved === 'dark' ? saved : 'dark';
 
   const apply = (theme) => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -56,12 +55,21 @@ export function initThemeToggle(lightBtnId = 'theme-light-btn', darkBtnId = 'the
     const darkBtn = document.getElementById(darkBtnId);
     if (lightBtn) lightBtn.setAttribute('aria-pressed', String(theme === 'light'));
     if (darkBtn) darkBtn.setAttribute('aria-pressed', String(theme === 'dark'));
+    const singleBtn = document.getElementById('theme-toggle-btn');
+    if (singleBtn) {
+      singleBtn.setAttribute('aria-pressed', String(theme === 'light'));
+      singleBtn.title = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+    }
   };
 
   apply(initial);
 
   document.getElementById(lightBtnId)?.addEventListener('click', () => apply('light'));
   document.getElementById(darkBtnId)?.addEventListener('click', () => apply('dark'));
+  document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    apply(cur === 'dark' ? 'light' : 'dark');
+  });
 }
 
 export function formatClock(totalSeconds) {

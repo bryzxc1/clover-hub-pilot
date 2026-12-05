@@ -563,3 +563,51 @@ test('Admin Monitor Overview: /api/admin/monitor demand, /api/admin/frame access
     await cleanup();
   }
 });
+
+test('Shop Catalog API: starts empty, admin-only CRUD for categories and products, public read-only', async () => {
+  const { baseUrl, cleanup } = await startTempServer();
+  try {
+    const empty = await (await fetch(`${baseUrl}/api/public/catalog`)).json();
+    assert.deepEqual(empty.categories, []);
+    assert.deepEqual(empty.products, []);
+
+    const unauth = await fetch(`${baseUrl}/api/admin/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Pilot Service' }),
+    });
+    assert.equal(unauth.status, 401);
+
+    const catRes = await (
+      await fetch(`${baseUrl}/api/admin/categories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+        body: JSON.stringify({ name: 'Pilot Service' }),
+      })
+    ).json();
+    assert.ok(catRes.id);
+
+    const prodRes = await (
+      await fetch(`${baseUrl}/api/admin/products`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+        body: JSON.stringify({
+          title: '24h Pilot Service',
+          categoryId: catRes.id,
+          price: 60,
+          originalPrice: 100,
+          stock: 10,
+        }),
+      })
+    ).json();
+    assert.ok(prodRes.id);
+
+    const pub = await (await fetch(`${baseUrl}/api/public/catalog`)).json();
+    assert.equal(pub.categories.length, 1);
+    assert.equal(pub.products.length, 1);
+    assert.equal(pub.products[0].title, '24h Pilot Service');
+    assert.equal(pub.products[0].categoryName, 'Pilot Service');
+  } finally {
+    await cleanup();
+  }
+});

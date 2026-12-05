@@ -24,6 +24,20 @@ const showcaseGrid = document.getElementById('showcase-grid');
 
 const entryView = document.getElementById('code-entry-view');
 const dashboardView = document.getElementById('dashboard-view');
+const storeHomeView = document.getElementById('store-home-view');
+const storeProductsView = document.getElementById('store-products-view');
+const storeFaqView = document.getElementById('store-faq-view');
+const storePageBtns = [...document.querySelectorAll('[data-store-page]')];
+
+const catalogCategoriesEl = document.getElementById('catalog-categories');
+const catalogGridEl = document.getElementById('catalog-grid');
+const catalogCountEl = document.getElementById('catalog-count');
+const catalogKeywordEl = document.getElementById('catalog-keyword');
+const catalogMinPriceEl = document.getElementById('catalog-min-price');
+const catalogMaxPriceEl = document.getElementById('catalog-max-price');
+const catalogInStockEl = document.getElementById('catalog-in-stock');
+const catalogApplyBtn = document.getElementById('catalog-apply-btn');
+const catalogResetBtn = document.getElementById('catalog-reset-btn');
 const codeForm = document.getElementById('code-form');
 const codeInput = document.getElementById('access-code');
 const serverErrorEl = document.getElementById('server-error');
@@ -821,8 +835,15 @@ function renderDashboard(group) {
     state.serverOffsetMs = group.serverNowMs - Date.now();
   }
 
+  if (storeHomeView) storeHomeView.classList.add('hidden');
+  if (storeProductsView) storeProductsView.classList.add('hidden');
+  if (storeFaqView) storeFaqView.classList.add('hidden');
   entryView.classList.add('hidden');
   dashboardView.classList.remove('hidden');
+  for (const btn of storePageBtns) {
+    if (btn.dataset.storePage === 'pilot') btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  }
 
   const instances = orderedInstances(group.instances || []);
   const onlineCount = instances.filter((i) => i.isOnline).length;
@@ -1208,7 +1229,226 @@ leaveCodeBtn.addEventListener('click', disconnectSession);
 const pathMatch = location.pathname.match(/^\/v\/([^/]+)/i);
 const queryCode = new URLSearchParams(location.search).get('code');
 const initialCode = pathMatch ? decodeURIComponent(pathMatch[1]) : queryCode;
+
+// ---------------- STOREFRONT NAVIGATION & PRODUCTS CATALOG ----------------
+const catalogState = {
+  loaded: false,
+  categories: [],
+  products: [],
+  selectedCategoryId: '',
+  keyword: '',
+  minPrice: '',
+  maxPrice: '',
+  inStockOnly: false,
+};
+
+function formatPeso(amount) {
+  const num = Number(amount) || 0;
+  return `₱${num.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function renderCatalog() {
+  if (!catalogGridEl || !catalogCategoriesEl) return;
+
+  // Categories sidebar (always starts with All categories + only Admin-added categories)
+  catalogCategoriesEl.replaceChildren();
+  const catEntries = [{ id: '', name: 'All categories' }, ...catalogState.categories];
+  for (const cat of catEntries) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = catalogState.selectedCategoryId === cat.id ? 'catalog-cat-btn is-active' : 'catalog-cat-btn';
+    btn.textContent = cat.name;
+    btn.addEventListener('click', () => {
+      catalogState.selectedCategoryId = cat.id;
+      renderCatalog();
+    });
+    li.append(btn);
+    catalogCategoriesEl.append(li);
+  }
+
+  const kw = catalogState.keyword.trim().toLowerCase();
+  const minP = catalogState.minPrice !== '' ? Number(catalogState.minPrice) : null;
+  const maxP = catalogState.maxPrice !== '' ? Number(catalogState.maxPrice) : null;
+
+  const filtered = catalogState.products.filter((p) => {
+    if (catalogState.selectedCategoryId && p.categoryId !== catalogState.selectedCategoryId) return false;
+    if (catalogState.inStockOnly && Number(p.stock) <= 0) return false;
+    if (minP !== null && Number.isFinite(minP) && Number(p.price) < minP) return false;
+    if (maxP !== null && Number.isFinite(maxP) && Number(p.price) > maxP) return false;
+    if (kw && !`${p.title} ${p.description || ''} ${p.categoryName || ''}`.toLowerCase().includes(kw)) return false;
+    return true;
+  });
+
+  if (catalogCountEl) {
+    catalogCountEl.textContent = `${filtered.length} product${filtered.length === 1 ? '' : 's'}`;
+  }
+
+  catalogGridEl.replaceChildren();
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'catalog-empty';
+    const strong = document.createElement('strong');
+    strong.textContent = catalogState.products.length === 0 ? 'No products listed yet' : 'No matching products';
+    const sub = document.createElement('span');
+    sub.textContent =
+      catalogState.products.length === 0
+        ? 'Products added from the Admin Dashboard will appear here automatically.'
+        : 'Try adjusting or resetting your filters.';
+    empty.append(strong, sub);
+    catalogGridEl.append(empty);
+    return;
+  }
+
+  for (const p of filtered) {
+    const card = document.createElement('article');
+    card.className = 'product-card';
+
+    const thumb = document.createElement('div');
+    thumb.className = 'product-thumb';
+    if (p.imageUrl) {
+      const img = document.createElement('img');
+      img.src = p.imageUrl;
+      img.alt = p.title;
+      img.loading = 'lazy';
+      thumb.append(img);
+    } else {
+      const ph = document.createElement('span');
+      ph.className = 'frame-meta';
+      ph.textContent = p.categoryName || 'Clover Hub';
+      thumb.append(ph);
+    }
+    if (p.categoryName) {
+      const tag = document.createElement('span');
+      tag.className = 'product-cat-tag';
+      tag.textContent = p.categoryName;
+      thumb.append(tag);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'product-body';
+
+    const top = document.createElement('div');
+    top.className = 'stack-sm';
+    const title = document.createElement('h3');
+    title.className = 'product-title';
+    title.textContent = p.title;
+    top.append(title);
+    if (p.description) {
+      const desc = document.createElement('p');
+      desc.className = 'product-desc';
+      desc.textContent = p.description;
+      top.append(desc);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'product-footer';
+    const stock = document.createElement('span');
+    stock.className = Number(p.stock) > 0 ? 'product-stock' : 'product-stock is-out';
+    stock.textContent = Number(p.stock) > 0 ? `${p.stock} in stock` : 'Out of stock';
+
+    const prices = document.createElement('div');
+    prices.className = 'product-prices';
+    if (p.originalPrice && Number(p.originalPrice) > Number(p.price)) {
+      const oldP = document.createElement('span');
+      oldP.className = 'product-price-old';
+      oldP.textContent = formatPeso(p.originalPrice);
+      prices.append(oldP);
+    }
+    const curP = document.createElement('span');
+    curP.className = 'product-price';
+    curP.textContent = formatPeso(p.price);
+    prices.append(curP);
+
+    footer.append(stock, prices);
+    body.append(top, footer);
+    card.append(thumb, body);
+    catalogGridEl.append(card);
+  }
+}
+
+async function loadPublicCatalog() {
+  try {
+    const res = await fetch('/api/public/catalog', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    catalogState.categories = Array.isArray(data.categories) ? data.categories : [];
+    catalogState.products = Array.isArray(data.products) ? data.products : [];
+    catalogState.loaded = true;
+    renderCatalog();
+  } catch {
+    // ignore transient network errors
+  }
+}
+
+function setStorePage(page) {
+  const target = ['home', 'products', 'faq', 'pilot'].includes(page) ? page : 'home';
+  storeHomeView?.classList.toggle('hidden', target !== 'home');
+  storeProductsView?.classList.toggle('hidden', target !== 'products');
+  storeFaqView?.classList.toggle('hidden', target !== 'faq');
+  if (target === 'pilot') {
+    if (state.code) {
+      entryView.classList.add('hidden');
+      dashboardView.classList.remove('hidden');
+    } else {
+      dashboardView.classList.add('hidden');
+      entryView.classList.remove('hidden');
+      setTimeout(() => codeInput?.focus(), 30);
+    }
+  } else {
+    entryView.classList.add('hidden');
+    dashboardView.classList.add('hidden');
+  }
+  for (const btn of storePageBtns) {
+    if (btn.dataset.storePage === target) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  }
+  if (target === 'products') loadPublicCatalog();
+}
+
+for (const btn of storePageBtns) {
+  btn.addEventListener('click', () => setStorePage(btn.dataset.storePage));
+}
+document.getElementById('brand-home-link')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  setStorePage('home');
+});
+document.getElementById('hero-browse-btn')?.addEventListener('click', () => setStorePage('products'));
+document.getElementById('hero-how-btn')?.addEventListener('click', () => setStorePage('faq'));
+document.getElementById('crumb-home-btn')?.addEventListener('click', () => setStorePage('home'));
+
+catalogApplyBtn?.addEventListener('click', () => {
+  catalogState.keyword = catalogKeywordEl?.value || '';
+  catalogState.minPrice = catalogMinPriceEl?.value || '';
+  catalogState.maxPrice = catalogMaxPriceEl?.value || '';
+  catalogState.inStockOnly = Boolean(catalogInStockEl?.checked);
+  renderCatalog();
+});
+catalogKeywordEl?.addEventListener('input', () => {
+  catalogState.keyword = catalogKeywordEl.value;
+  renderCatalog();
+});
+catalogInStockEl?.addEventListener('change', () => {
+  catalogState.inStockOnly = catalogInStockEl.checked;
+  renderCatalog();
+});
+catalogResetBtn?.addEventListener('click', () => {
+  catalogState.selectedCategoryId = '';
+  catalogState.keyword = '';
+  catalogState.minPrice = '';
+  catalogState.maxPrice = '';
+  catalogState.inStockOnly = false;
+  if (catalogKeywordEl) catalogKeywordEl.value = '';
+  if (catalogMinPriceEl) catalogMinPriceEl.value = '';
+  if (catalogMaxPriceEl) catalogMaxPriceEl.value = '';
+  if (catalogInStockEl) catalogInStockEl.checked = false;
+  renderCatalog();
+});
+
 if (initialCode) {
+  setStorePage('pilot');
   codeInput.value = initialCode.toUpperCase();
   openByCode(initialCode);
+} else {
+  setStorePage('home');
 }

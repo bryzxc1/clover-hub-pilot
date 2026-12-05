@@ -1,0 +1,16 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="1184" height="590" viewBox="0 0 1184 590" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Deep green glow and grid" clip-path="url(#clip0_0_12)">
+<path id="Vector" d="M1184 0H0V590H1184V0Z" fill="url(#paint0_radial_0_12)"/>
+<path id="Vector_2" d="M40 0V590M80 0V590M120 0V590M160 0V590M200 0V590M240 0V590M280 0V590M320 0V590M360 0V590M400 0V590M440 0V590M480 0V590M520 0V590M560 0V590M600 0V590M640 0V590M680 0V590M720 0V590M760 0V590M800 0V590M840 0V590M880 0V590M920 0V590M960 0V590M1000 0V590M1040 0V590M1080 0V590M1120 0V590M1160 0V590M0 40H1184M0 80H1184M0 120H1184M0 160H1184M0 200H1184M0 240H1184M0 280H1184M0 320H1184M0 360H1184M0 400H1184M0 440H1184M0 480H1184M0 520H1184M0 560H1184" stroke="#84CAAC" stroke-opacity="0.085"/>
+</g>
+<defs>
+<radialGradient id="paint0_radial_0_12" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(592) scale(994.56 555.072)">
+<stop stop-color="#245849"/>
+<stop offset="0.58" stop-color="#163230"/>
+<stop offset="1" stop-color="#111F23"/>
+</radialGradient>
+<clipPath id="clip0_0_12">
+<rect width="1184" height="590" fill="white"/>
+</clipPath>
+</defs>
+</svg>
