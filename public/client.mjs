@@ -112,6 +112,7 @@ function loadCardWidths() {
 
 const state = {
   code: '',
+  activeStorePage: 'home',
   viewerId: crypto.randomUUID(),
   group: null,
   syncRemainingSec: 0,
@@ -857,15 +858,17 @@ function renderDashboard(group) {
     state.serverOffsetMs = group.serverNowMs - Date.now();
   }
 
-  if (storeHomeView) storeHomeView.classList.add('hidden');
-  if (storeProductsView) storeProductsView.classList.add('hidden');
-  if (storeDetailView) storeDetailView.classList.add('hidden');
-  if (storeFaqView) storeFaqView.classList.add('hidden');
-  entryView.classList.add('hidden');
-  dashboardView.classList.remove('hidden');
-  for (const btn of storePageBtns) {
-    if (btn.dataset.storePage === 'pilot') btn.setAttribute('aria-current', 'page');
-    else btn.removeAttribute('aria-current');
+  if (state.activeStorePage === 'pilot') {
+    if (storeHomeView) storeHomeView.classList.add('hidden');
+    if (storeProductsView) storeProductsView.classList.add('hidden');
+    if (storeDetailView) storeDetailView.classList.add('hidden');
+    if (storeFaqView) storeFaqView.classList.add('hidden');
+    entryView.classList.add('hidden');
+    dashboardView.classList.remove('hidden');
+    for (const btn of storePageBtns) {
+      if (btn.dataset.storePage === 'pilot') btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
   }
 
   const instances = orderedInstances(group.instances || []);
@@ -1226,6 +1229,7 @@ async function openByCode(rawCode) {
       return;
     }
     state.code = data.code;
+    state.activeStorePage = 'pilot';
     state.customOrder = loadSavedOrder(data.code);
     history.replaceState(null, '', `/v/${encodeURIComponent(data.code)}`);
     renderDashboard(data);
@@ -1528,6 +1532,7 @@ function openContactModal() {
 
 function setStorePage(page) {
   const target = ['home', 'products', 'detail', 'faq', 'pilot'].includes(page) ? page : 'home';
+  state.activeStorePage = target;
   storeHomeView?.classList.toggle('hidden', target !== 'home');
   storeProductsView?.classList.toggle('hidden', target !== 'products');
   storeDetailView?.classList.toggle('hidden', target !== 'detail');

@@ -79,9 +79,9 @@
     --border-strong: rgba(112, 240, 187, 0.40);
     --glass-rim: inset 0 1.5px 0 rgba(215, 255, 240, 0.22), inset 1px 0 0 rgba(215, 255, 240, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
 
-    --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
-    --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.46);
-    --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.66);
+    --shadow-sm: 0 4px 14px rgba(0, 12, 10, 0.22);
+    --shadow-md: 0 10px 26px rgba(0, 14, 11, 0.28);
+    --shadow-lg: 0 18px 42px rgba(0, 14, 11, 0.36);
 
     --text: #f3fcf9;
     --text-muted: #a6c4bd;
@@ -125,9 +125,9 @@
   --border-strong: rgba(112, 240, 187, 0.40);
   --glass-rim: inset 0 1.5px 0 rgba(215, 255, 240, 0.22), inset 1px 0 0 rgba(215, 255, 240, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.32);
 
-  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.32);
-  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.46);
-  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.66);
+  --shadow-sm: 0 4px 14px rgba(0, 12, 10, 0.22);
+  --shadow-md: 0 10px 26px rgba(0, 14, 11, 0.28);
+  --shadow-lg: 0 18px 42px rgba(0, 14, 11, 0.36);
 
   --text: #f3fcf9;
   --text-muted: #a6c4bd;
@@ -712,11 +712,12 @@ a {
 
 .btn:hover:not(:disabled) {
   border-color: var(--accent);
-  box-shadow: var(--shadow-md), var(--glass-rim);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(112, 240, 187, 0.14), var(--glass-rim);
 }
 
 .btn:active:not(:disabled) {
-  opacity: 0.82;
+  transform: scale(0.97);
 }
 
 .btn:disabled {
@@ -725,15 +726,23 @@ a {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  background: linear-gradient(135deg, rgba(112, 240, 187, 0.80), rgba(16, 185, 129, 0.58));
+  backdrop-filter: blur(16px) saturate(190%);
+  -webkit-backdrop-filter: blur(16px) saturate(190%);
   color: var(--accent-text);
-  border-color: color-mix(in oklab, var(--accent) 70%, white);
-  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  border: 1px solid rgba(215, 255, 240, 0.46);
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 0, 0, 0.15);
+}
+
+:root[data-theme="light"] .btn-primary {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.88), rgba(5, 150, 105, 0.76));
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  border-color: color-mix(in oklab, var(--accent) 80%, white);
+  filter: brightness(1.07);
+  border-color: rgba(225, 255, 244, 0.68);
+  box-shadow: 0 8px 26px rgba(112, 240, 187, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.65);
 }
 
 .btn-dark {
@@ -2050,8 +2059,8 @@ dialog[open]::backdrop,
   position: sticky;
   inset-block-start: 0;
   z-index: 40;
-  padding: 1.1rem clamp(1rem, 3.2vw, 3rem) 0;
-  background: linear-gradient(to bottom, var(--bg) 72%, transparent);
+  padding: 1rem clamp(1rem, 3.2vw, 3rem) 0;
+  background: transparent;
 }
 
 .shop-nav-bar {
@@ -2220,20 +2229,28 @@ dialog[open]::backdrop,
   align-items: center;
   justify-content: center;
   gap: 0.32rem;
-  border: 0;
+  border: 1px solid rgba(215, 255, 240, 0.44);
   border-radius: 7px;
-  background: var(--accent);
+  background: linear-gradient(135deg, rgba(112, 240, 187, 0.80), rgba(16, 185, 129, 0.58));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.52);
   color: var(--accent-text);
   font-size: 0.78rem;
   font-weight: 750;
-  padding: 0.4rem 0.68rem;
+  padding: 0.38rem 0.68rem;
   cursor: pointer;
-  transition: background-color 0.14s ease, transform 0.12s ease;
+  transition: filter 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
 }
 
 .access-combo-submit:hover {
-  background: var(--accent-hover);
+  filter: brightness(1.08);
   transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(112, 240, 187, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.access-combo-submit:active {
+  transform: scale(0.96);
 }
 
 .store-shell,
@@ -2336,25 +2353,55 @@ dialog[open]::backdrop,
 }
 
 .shop-btn-primary {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.55rem;
   block-size: 3rem;
-  padding-inline: 1.3rem;
-  border-radius: 9px;
-  border: 0;
-  background: var(--accent);
+  padding-inline: 1.35rem;
+  border-radius: 11px;
+  border: 1px solid rgba(215, 255, 240, 0.48);
+  background: linear-gradient(135deg, rgba(112, 240, 187, 0.82), rgba(16, 185, 129, 0.58));
+  backdrop-filter: blur(16px) saturate(190%);
+  -webkit-backdrop-filter: blur(16px) saturate(190%);
+  box-shadow: 0 6px 22px rgba(16, 185, 129, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.56), inset 0 -1px 0 rgba(0, 0, 0, 0.15);
   color: var(--accent-text);
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: 750;
   cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.12s ease;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), filter 0.16s ease, box-shadow 0.18s ease;
+}
+
+:root[data-theme="light"] .shop-btn-primary {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.88), rgba(5, 150, 105, 0.76));
+  border-color: rgba(255, 255, 255, 0.48);
+}
+
+.shop-btn-primary::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -100%;
+  inline-size: 70%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+  transition: inset-inline-start 0.55s ease;
+  pointer-events: none;
 }
 
 .shop-btn-primary:hover {
-  background: var(--accent-hover);
-  transform: translateY(-1px);
+  filter: brightness(1.07);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(112, 240, 187, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.68);
+}
+
+.shop-btn-primary:hover::after {
+  inset-inline-start: 130%;
+}
+
+.shop-btn-primary:active {
+  transform: scale(0.97);
 }
 
 .shop-btn-secondary {
@@ -2363,20 +2410,29 @@ dialog[open]::backdrop,
   justify-content: center;
   gap: 0.55rem;
   block-size: 3rem;
-  padding-inline: 1.3rem;
-  border-radius: 9px;
-  border: 1px solid var(--border-strong);
-  background: var(--glass-bg-subtle);
+  padding-inline: 1.35rem;
+  border-radius: 11px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px) saturate(185%);
+  -webkit-backdrop-filter: blur(18px) saturate(185%);
+  box-shadow: var(--shadow-sm), var(--glass-rim);
   color: var(--text);
   font-size: 0.9rem;
   font-weight: 650;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
 }
 
 .shop-btn-secondary:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(112, 240, 187, 0.18), var(--glass-rim);
+}
+
+.shop-btn-secondary:active {
+  transform: scale(0.97);
 }
 
 .shop-benefits {
@@ -2826,19 +2882,19 @@ dialog[open]::backdrop,
   background: rgba(112, 240, 187, 0.28);
 }
 
-/* Animated Hero Orbs & Diagonal Glass Sheen */
+/* Animated Hero Orbs, Rising Spark Particles, Shimmer Gradient Text & Staggered Micro-Animations */
 .shop-hero::before {
   content: "";
   position: absolute;
-  inset-block-start: -22%;
-  inset-inline-start: -10%;
-  inline-size: 28rem;
-  block-size: 28rem;
+  inset-block-start: -18%;
+  inset-inline-start: -8%;
+  inline-size: 32rem;
+  block-size: 32rem;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(112, 240, 187, 0.22) 0%, rgba(16, 185, 129, 0.06) 52%, transparent 72%);
+  background: radial-gradient(circle, rgba(112, 240, 187, 0.34) 0%, rgba(16, 185, 129, 0.12) 48%, transparent 72%);
   pointer-events: none;
-  z-index: 0;
-  animation: heroOrbFloat 11s ease-in-out infinite alternate;
+  z-index: 1;
+  animation: heroOrbFloat 9s ease-in-out infinite alternate;
 }
 
 .shop-hero::after {
@@ -2847,14 +2903,99 @@ dialog[open]::backdrop,
   inset: -40%;
   background: linear-gradient(
     115deg,
-    transparent 38%,
-    rgba(112, 240, 187, 0.07) 49%,
-    rgba(255, 255, 255, 0.06) 51%,
+    transparent 36%,
+    rgba(112, 240, 187, 0.12) 48%,
+    rgba(255, 255, 255, 0.10) 50%,
     transparent 62%
   );
   pointer-events: none;
-  z-index: 0;
-  animation: heroSheen 9s ease-in-out infinite;
+  z-index: 1;
+  animation: heroSheen 7.5s ease-in-out infinite;
+}
+
+.shop-hero-content {
+  z-index: 2;
+}
+
+.shop-hero-content > * {
+  animation: heroStagger 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc((sibling-index() - 1) * 75ms);
+}
+
+.hero-gradient-text {
+  background: linear-gradient(95deg, #70f0bb 0%, #34d399 28%, #a7f3d0 50%, #2dd4bf 75%, #70f0bb 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradientFlow 5s linear infinite;
+}
+
+:root[data-theme="light"] .hero-gradient-text {
+  background: linear-gradient(95deg, #047857 0%, #059669 30%, #0d9488 60%, #047857 100%);
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-particles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.hero-particles span {
+  position: absolute;
+  inset-block-end: -14px;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: rgba(112, 240, 187, 0.72);
+  box-shadow: 0 0 12px rgba(112, 240, 187, 0.75);
+  animation: particleRise 8s linear infinite;
+}
+
+.hero-particles span:nth-child(1) { inset-inline-start: 14%; animation-duration: 7.5s; animation-delay: 0s; inline-size: 5px; block-size: 5px; }
+.hero-particles span:nth-child(2) { inset-inline-start: 28%; animation-duration: 9.5s; animation-delay: -2.2s; inline-size: 7px; block-size: 7px; }
+.hero-particles span:nth-child(3) { inset-inline-start: 46%; animation-duration: 8.2s; animation-delay: -4.1s; inline-size: 4px; block-size: 4px; }
+.hero-particles span:nth-child(4) { inset-inline-start: 64%; animation-duration: 10.5s; animation-delay: -1.4s; inline-size: 6px; block-size: 6px; }
+.hero-particles span:nth-child(5) { inset-inline-start: 78%; animation-duration: 7.8s; animation-delay: -5.3s; inline-size: 5px; block-size: 5px; }
+.hero-particles span:nth-child(6) { inset-inline-start: 89%; animation-duration: 9.2s; animation-delay: -3.1s; inline-size: 7px; block-size: 7px; }
+
+@keyframes heroStagger {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gradientFlow {
+  0% { background-position: 0% center; }
+  100% { background-position: 220% center; }
+}
+
+@keyframes particleRise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.7);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(26px, -540px, 0) scale(1.15);
+    opacity: 0;
+  }
 }
 
 @keyframes heroOrbFloat {
@@ -2862,24 +3003,24 @@ dialog[open]::backdrop,
     transform: translate3d(0, 0, 0) scale(1);
   }
   100% {
-    transform: translate3d(42%, 28%, 0) scale(1.18);
+    transform: translate3d(52%, 34%, 0) scale(1.22);
   }
 }
 
 @keyframes heroSheen {
   0% {
-    transform: translateX(-55%);
+    transform: translateX(-58%);
     opacity: 0;
   }
-  20% {
+  18% {
     opacity: 1;
   }
-  55% {
-    transform: translateX(55%);
+  58% {
+    transform: translateX(58%);
     opacity: 0.9;
   }
   100% {
-    transform: translateX(55%);
+    transform: translateX(58%);
     opacity: 0;
   }
 }
@@ -2887,6 +3028,9 @@ dialog[open]::backdrop,
 @media (prefers-reduced-motion: reduce) {
   .shop-hero::before,
   .shop-hero::after,
+  .shop-hero-content > *,
+  .hero-gradient-text,
+  .hero-particles span,
   .cursor-ring {
     animation: none !important;
     transition: none !important;
