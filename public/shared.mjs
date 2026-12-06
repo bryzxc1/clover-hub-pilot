@@ -91,20 +91,36 @@ export function initCursorGlow() {
   glow.id = 'cursor-glow';
   glow.className = 'cursor-glow';
   glow.setAttribute('aria-hidden', 'true');
-  document.body.prepend(glow);
+
+  const ring = document.createElement('div');
+  ring.id = 'cursor-ring';
+  ring.className = 'cursor-ring';
+  ring.setAttribute('aria-hidden', 'true');
+
+  document.body.prepend(glow, ring);
 
   let targetX = -500;
   let targetY = -500;
-  let curX = -500;
-  let curY = -500;
+  let glowX = -500;
+  let glowY = -500;
+  let ringX = -500;
+  let ringY = -500;
   let visible = false;
   let rafId = 0;
 
+  const INTERACTIVE_SEL = 'a, button, input, select, textarea, summary, [role="button"], .product-card, .sidebar-link, .monitor-card, .filter-pill';
+
   const tick = () => {
-    curX += (targetX - curX) * 0.18;
-    curY += (targetY - curY) * 0.18;
-    glow.style.transform = `translate3d(${curX - 210}px, ${curY - 210}px, 0)`;
-    if (Math.abs(targetX - curX) > 0.35 || Math.abs(targetY - curY) > 0.35) {
+    glowX += (targetX - glowX) * 0.16;
+    glowY += (targetY - glowY) * 0.16;
+    ringX += (targetX - ringX) * 0.34;
+    ringY += (targetY - ringY) * 0.34;
+
+    const ringHalf = ring.classList.contains('is-hover') ? 23 : ring.classList.contains('is-clicking') ? 11 : 15;
+    glow.style.transform = `translate3d(${glowX - 210}px, ${glowY - 210}px, 0)`;
+    ring.style.transform = `translate3d(${ringX - ringHalf}px, ${ringY - ringHalf}px, 0)`;
+
+    if (Math.abs(targetX - glowX) > 0.35 || Math.abs(targetY - glowY) > 0.35) {
       rafId = requestAnimationFrame(tick);
     } else {
       rafId = 0;
@@ -119,18 +135,35 @@ export function initCursorGlow() {
       targetY = e.clientY;
       if (!visible) {
         visible = true;
-        curX = targetX;
-        curY = targetY;
+        glowX = targetX;
+        glowY = targetY;
+        ringX = targetX;
+        ringY = targetY;
         glow.classList.add('is-visible');
+        ring.classList.add('is-visible');
       }
+      const isInteractive = Boolean(e.target?.closest?.(INTERACTIVE_SEL));
+      ring.classList.toggle('is-hover', isInteractive);
       if (!rafId) rafId = requestAnimationFrame(tick);
     },
     { passive: true }
   );
 
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
+    ring.classList.add('is-clicking');
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  });
+
+  window.addEventListener('pointerup', () => {
+    ring.classList.remove('is-clicking');
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  });
+
   document.addEventListener('pointerleave', () => {
     visible = false;
     glow.classList.remove('is-visible');
+    ring.classList.remove('is-visible', 'is-hover', 'is-clicking');
   });
 }
 

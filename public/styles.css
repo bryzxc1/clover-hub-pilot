@@ -2081,6 +2081,8 @@ dialog[open]::backdrop,
   font-weight: 750;
   font-size: 1rem;
   letter-spacing: -0.015em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .shop-brand-logo {
@@ -2783,6 +2785,114 @@ dialog[open]::backdrop,
   opacity: 1;
 }
 
+.cursor-ring {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0;
+  border: 1.5px solid rgba(112, 240, 187, 0.55);
+  background: rgba(112, 240, 187, 0.06);
+  box-shadow: 0 0 14px rgba(112, 240, 187, 0.22);
+  transition: opacity 0.22s ease, inline-size 0.18s ease, block-size 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+  will-change: transform;
+}
+
+:root[data-theme="light"] .cursor-ring {
+  border-color: rgba(5, 150, 105, 0.5);
+  background: rgba(5, 150, 105, 0.06);
+  box-shadow: 0 0 12px rgba(5, 150, 105, 0.18);
+}
+
+.cursor-ring.is-visible {
+  opacity: 1;
+}
+
+.cursor-ring.is-hover {
+  inline-size: 46px;
+  block-size: 46px;
+  border-color: var(--accent);
+  background: rgba(112, 240, 187, 0.14);
+  box-shadow: 0 0 22px rgba(112, 240, 187, 0.36);
+}
+
+.cursor-ring.is-clicking {
+  inline-size: 22px;
+  block-size: 22px;
+  background: rgba(112, 240, 187, 0.28);
+}
+
+/* Animated Hero Orbs & Diagonal Glass Sheen */
+.shop-hero::before {
+  content: "";
+  position: absolute;
+  inset-block-start: -22%;
+  inset-inline-start: -10%;
+  inline-size: 28rem;
+  block-size: 28rem;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(112, 240, 187, 0.22) 0%, rgba(16, 185, 129, 0.06) 52%, transparent 72%);
+  pointer-events: none;
+  z-index: 0;
+  animation: heroOrbFloat 11s ease-in-out infinite alternate;
+}
+
+.shop-hero::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    115deg,
+    transparent 38%,
+    rgba(112, 240, 187, 0.07) 49%,
+    rgba(255, 255, 255, 0.06) 51%,
+    transparent 62%
+  );
+  pointer-events: none;
+  z-index: 0;
+  animation: heroSheen 9s ease-in-out infinite;
+}
+
+@keyframes heroOrbFloat {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(42%, 28%, 0) scale(1.18);
+  }
+}
+
+@keyframes heroSheen {
+  0% {
+    transform: translateX(-55%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  55% {
+    transform: translateX(55%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(55%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shop-hero::before,
+  .shop-hero::after,
+  .cursor-ring {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 header,
 main,
 aside,
@@ -2991,7 +3101,7 @@ dialog {
 
 .admin-shell {
   display: grid;
-  grid-template-columns: 16.25rem minmax(0, 1fr);
+  grid-template-columns: 17.5rem minmax(0, 1fr);
   min-block-size: 100dvb;
 }
 
@@ -3021,6 +3131,21 @@ dialog {
   border-radius: 12px;
   background: var(--glass-bg-subtle);
   border: 1px solid var(--border);
+}
+
+.sidebar-top-row .shop-brand {
+  font-size: 0.94rem;
+  gap: 0.5rem;
+}
+
+.sidebar-top-row .row-actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.sidebar-top-row .shop-icon-btn {
+  inline-size: 1.95rem;
+  block-size: 1.95rem;
 }
 
 .sidebar-nav {
