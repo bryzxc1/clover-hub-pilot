@@ -26,7 +26,27 @@ const ICON_PATHS = {
   lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   resize: '<path d="M21 15v6h-6"/><path d="M21 21l-9-9"/><path d="M10 21H3v-7"/>',
   grip: '<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',
+  discord: '<path d="M9.5 11.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm5 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/><path d="M18.9 5.3A15.6 15.6 0 0 0 15 4l-.5 1a14 14 0 0 0-5 0L9 4a15.6 15.6 0 0 0-3.9 1.3C2.6 9 2 12.6 2.3 16.2a16 16 0 0 0 4.8 2.4l1-1.6a10 10 0 0 1-1.6-.8l.4-.3a11.3 11.3 0 0 0 10.2 0l.4.3a10 10 0 0 1-1.6.8l1 1.6a16 16 0 0 0 4.8-2.4c.4-4.2-.6-7.8-2.8-10.9Z"/>',
+  facebook: '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>',
+  messenger: '<path d="M12 2a9.8 9.8 0 0 0-10 9.6c0 2.9 1.4 5.5 3.6 7.2V22l3.3-1.8c1 .3 2 .4 3.1.4a9.8 9.8 0 0 0 10-9.6A9.8 9.8 0 0 0 12 2Z"/><path d="m7.5 13.5 3.2-3.4 2.4 2.3 3.4-2.3-3.2 3.4-2.4-2.3-3.4 2.3Z"/>',
+  telegram: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  tiktok: '<path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/>',
+  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 };
+
+export function getPlatformIconName(platform) {
+  const key = String(platform || '').trim().toLowerCase();
+  if (key.includes('discord')) return 'discord';
+  if (key.includes('facebook') || key === 'fb') return 'facebook';
+  if (key.includes('messenger')) return 'messenger';
+  if (key.includes('telegram') || key === 'tg') return 'telegram';
+  if (key.includes('tiktok')) return 'tiktok';
+  if (key.includes('email') || key.includes('mail')) return 'mail';
+  if (key.includes('web') || key.includes('site')) return 'globe';
+  return 'message';
+}
 
 export function createIcon(name, className = 'icon') {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

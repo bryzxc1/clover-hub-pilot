@@ -3220,6 +3220,7 @@ dialog {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.35rem;
   padding: 0.24rem 0.58rem;
   border-radius: 7px;
   background: var(--accent-soft);
@@ -3227,6 +3228,35 @@ dialog {
   color: var(--accent);
   font-size: 0.72rem;
   font-weight: 750;
+}
+
+.contact-platform-badge .icon {
+  inline-size: 0.86rem;
+  block-size: 0.86rem;
+}
+
+/* Product Image 16:10 Interactive Cropper */
+.cropper-box {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.65rem;
+  border-radius: 11px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.cropper-canvas {
+  inline-size: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  background: #081012;
+  border: 1px solid var(--border-strong);
+  cursor: grab;
+  display: block;
+}
+
+.cropper-canvas:active {
+  cursor: grabbing;
 }
 
 /* =========================================================

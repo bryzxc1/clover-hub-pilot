@@ -495,9 +495,16 @@
         <input id="prod-stock-input" type="number" min="0" step="1" class="input" value="1" required>
       </div>
       <div class="field">
-        <label for="prod-image-url-input">Image URL (or upload file below)</label>
+        <label for="prod-image-url-input">Image URL (or upload &amp; crop below)</label>
         <input id="prod-image-url-input" type="url" class="input" placeholder="https://…">
         <input id="prod-image-file-input" type="file" accept="image/*" class="input">
+        <div id="prod-cropper-box" class="cropper-box hidden">
+          <canvas id="prod-crop-canvas" class="cropper-canvas" width="640" height="400"></canvas>
+          <div class="row-between">
+            <label for="prod-crop-zoom" class="frame-meta">Zoom (drag image to position)</label>
+            <input id="prod-crop-zoom" type="range" min="1" max="3" step="0.05" value="1" style="inline-size: 10rem;">
+          </div>
+        </div>
       </div>
       <div class="field">
         <label for="prod-desc-input">Description (optional)</label>

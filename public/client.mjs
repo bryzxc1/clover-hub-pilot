@@ -3,6 +3,7 @@ import {
   formatClock,
   formatEndDateTime,
   formatRelativeTime,
+  getPlatformIconName,
   initAriaValidation,
   initThemeToggle,
   showToast,
@@ -1514,7 +1515,7 @@ function openContactModal() {
         left.className = 'row-actions';
         const badge = document.createElement('span');
         badge.className = 'contact-platform-badge';
-        badge.textContent = c.platform;
+        badge.append(createIcon(getPlatformIconName(c.platform)), document.createTextNode(c.platform));
         const lbl = document.createElement('strong');
         lbl.textContent = c.label;
         left.append(badge, lbl);
@@ -1533,6 +1534,9 @@ function openContactModal() {
 function setStorePage(page) {
   const target = ['home', 'products', 'detail', 'faq', 'pilot'].includes(page) ? page : 'home';
   state.activeStorePage = target;
+  if (target !== 'detail') {
+    localStorage.setItem('songza_store_page', target);
+  }
   storeHomeView?.classList.toggle('hidden', target !== 'home');
   storeProductsView?.classList.toggle('hidden', target !== 'products');
   storeDetailView?.classList.toggle('hidden', target !== 'detail');
@@ -1672,5 +1676,6 @@ if (initialCode) {
   codeInput.value = initialCode.toUpperCase();
   openByCode(initialCode);
 } else {
-  setStorePage('home');
+  const savedPage = localStorage.getItem('songza_store_page') || 'home';
+  setStorePage(['home', 'products', 'faq', 'pilot'].includes(savedPage) ? savedPage : 'home');
 }

@@ -2,6 +2,7 @@ import {
   createIcon,
   formatClock,
   formatEndDateTime,
+  getPlatformIconName,
   initAriaValidation,
   initThemeToggle,
   showToast,
@@ -238,6 +239,7 @@ function setAdminView(view) {
   groupsPanel.classList.toggle('hidden', state.activeView === 'windows');
   windowsPanel.classList.toggle('hidden', state.activeView === 'groups');
   adminStatsStrip?.classList.toggle('hidden', isCatalog || isContacts);
+  openCreateBtn?.classList.toggle('hidden', isCatalog || isContacts);
 
   const [title, sub] = VIEW_META[state.activeView] || VIEW_META.overview;
   if (adminMainHeading) adminMainHeading.textContent = title;
@@ -1682,7 +1684,7 @@ function renderAdminContacts() {
     top.className = 'row-actions';
     const badge = document.createElement('span');
     badge.className = 'contact-platform-badge';
-    badge.textContent = c.platform;
+    badge.append(createIcon(getPlatformIconName(c.platform)), document.createTextNode(c.platform));
     const lbl = document.createElement('strong');
     lbl.textContent = c.label;
     top.append(badge, lbl);
@@ -1767,9 +1769,91 @@ addContactForm?.addEventListener('submit', async (e) => {
   }
 });
 
+const prodCropperBox = document.getElementById('prod-cropper-box');
+const prodCropCanvas = document.getElementById('prod-crop-canvas');
+const prodCropZoom = document.getElementById('prod-crop-zoom');
+
+const cropState = { img: null, zoom: 1, offsetX: 0, offsetY: 0, dragging: false, lastX: 0, lastY: 0 };
+
+function drawProductCrop() {
+  if (!prodCropCanvas || !cropState.img) return;
+  const ctx = prodCropCanvas.getContext('2d');
+  const cw = prodCropCanvas.width;
+  const ch = prodCropCanvas.height;
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.fillStyle = '#081012';
+  ctx.fillRect(0, 0, cw, ch);
+
+  const img = cropState.img;
+  const baseScale = Math.max(cw / img.width, ch / img.height);
+  const scale = baseScale * cropState.zoom;
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  const maxOx = Math.max(0, (dw - cw) / 2);
+  const maxOy = Math.max(0, (dh - ch) / 2);
+  cropState.offsetX = Math.max(-maxOx, Math.min(maxOx, cropState.offsetX));
+  cropState.offsetY = Math.max(-maxOy, Math.min(maxOy, cropState.offsetY));
+
+  const dx = (cw - dw) / 2 + cropState.offsetX;
+  const dy = (ch - dh) / 2 + cropState.offsetY;
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
+
+function loadCropperSource(src) {
+  if (!src || !prodCropperBox) {
+    cropState.img = null;
+    prodCropperBox?.classList.add('hidden');
+    return;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    cropState.img = img;
+    cropState.zoom = 1;
+    cropState.offsetX = 0;
+    cropState.offsetY = 0;
+    if (prodCropZoom) prodCropZoom.value = '1';
+    prodCropperBox.classList.remove('hidden');
+    drawProductCrop();
+  };
+  img.onerror = () => {
+    cropState.img = null;
+    prodCropperBox.classList.add('hidden');
+  };
+  img.src = src;
+}
+
+prodCropZoom?.addEventListener('input', () => {
+  cropState.zoom = Number(prodCropZoom.value) || 1;
+  drawProductCrop();
+});
+
+prodCropCanvas?.addEventListener('pointerdown', (e) => {
+  if (!cropState.img) return;
+  cropState.dragging = true;
+  cropState.lastX = e.clientX;
+  cropState.lastY = e.clientY;
+  prodCropCanvas.setPointerCapture(e.pointerId);
+});
+
+prodCropCanvas?.addEventListener('pointermove', (e) => {
+  if (!cropState.dragging) return;
+  cropState.offsetX += e.clientX - cropState.lastX;
+  cropState.offsetY += e.clientY - cropState.lastY;
+  cropState.lastX = e.clientX;
+  cropState.lastY = e.clientY;
+  drawProductCrop();
+});
+
+prodCropCanvas?.addEventListener('pointerup', () => {
+  cropState.dragging = false;
+});
+
 function openProductModal(product = null) {
   adminCatalogState.editingProductId = product ? product.id : null;
   adminCatalogState.uploadedImageData = '';
+  cropState.img = null;
+  prodCropperBox?.classList.add('hidden');
   productForm.reset();
   productDialogTitle.textContent = product ? 'Edit Product' : 'Add Product';
   populateCategorySelect(product?.categoryId || '');
@@ -1779,7 +1863,10 @@ function openProductModal(product = null) {
     prodOrigPriceInput.value = product.originalPrice != null ? String(product.originalPrice) : '';
     prodStockInput.value = String(product.stock ?? 0);
     prodImageUrlInput.value = product.imageUrl && !product.imageUrl.startsWith('data:') ? product.imageUrl : '';
-    if (product.imageUrl?.startsWith('data:')) adminCatalogState.uploadedImageData = product.imageUrl;
+    if (product.imageUrl?.startsWith('data:')) {
+      adminCatalogState.uploadedImageData = product.imageUrl;
+      loadCropperSource(product.imageUrl);
+    }
     prodDescInput.value = product.description || '';
   }
   productDialog.showModal();
@@ -1791,15 +1878,16 @@ cancelProductBtn?.addEventListener('click', () => productDialog.close());
 prodImageFileInput?.addEventListener('change', () => {
   const file = prodImageFileInput.files?.[0];
   if (!file) return;
-  if (file.size > 1_200_000) {
-    showToast('Image too large (max 1.2 MB).');
+  if (file.size > 4_000_000) {
+    showToast('Image too large (max 4 MB).');
     prodImageFileInput.value = '';
     return;
   }
   const reader = new FileReader();
   reader.onload = () => {
-    adminCatalogState.uploadedImageData = String(reader.result || '');
-    showToast(`Attached image: ${file.name}`);
+    const dataUrl = String(reader.result || '');
+    adminCatalogState.uploadedImageData = dataUrl;
+    loadCropperSource(dataUrl);
   };
   reader.readAsDataURL(file);
 });
@@ -1831,13 +1919,21 @@ productForm?.addEventListener('submit', async (e) => {
     productForm.reportValidity();
     return;
   }
+  let croppedImage = adminCatalogState.uploadedImageData || prodImageUrlInput.value.trim();
+  if (cropState.img && prodCropCanvas) {
+    try {
+      croppedImage = prodCropCanvas.toDataURL('image/jpeg', 0.88);
+    } catch {
+      // fall back to uncropped URL if tainted
+    }
+  }
   const payload = {
     title: prodTitleInput.value.trim(),
     categoryId: prodCategoryInput.value || null,
     price: Number(prodPriceInput.value),
     originalPrice: prodOrigPriceInput.value !== '' ? Number(prodOrigPriceInput.value) : null,
     stock: Number(prodStockInput.value) || 0,
-    imageUrl: adminCatalogState.uploadedImageData || prodImageUrlInput.value.trim(),
+    imageUrl: croppedImage,
     description: prodDescInput.value.trim(),
   };
   try {
