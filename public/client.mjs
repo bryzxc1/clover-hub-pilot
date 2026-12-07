@@ -98,6 +98,7 @@ const focusBackBtn = document.getElementById('focus-back-btn');
 const liveDialog = document.getElementById('live-dialog');
 const liveDialogTitle = document.getElementById('live-dialog-title');
 const modalControlBtn = document.getElementById('modal-control-btn');
+const modalFullscreenBtn = document.getElementById('modal-fullscreen-btn');
 const liveFrameImg = document.getElementById('live-frame-img');
 const livePlaceholder = document.getElementById('live-placeholder');
 const liveStatusText = document.getElementById('live-status-text');
@@ -691,12 +692,37 @@ function openLiveModal(inst) {
 
 liveDialog.addEventListener('close', () => {
   liveDialog.returnValue = '';
+  if (document.fullscreenElement === liveDialog) {
+    document.exitFullscreen().catch(() => {});
+  }
   releaseAllHeldInputs();
   stopImgStream(liveFrameImg);
   state.modalInstanceId = null;
   renderActiveViewMode();
   syncViewerMode();
 });
+
+function syncFullscreenBtnUi() {
+  if (!modalFullscreenBtn) return;
+  const isFs = document.fullscreenElement === liveDialog;
+  modalFullscreenBtn.textContent = isFs ? 'Exit Fullscreen' : 'Fullscreen';
+  modalFullscreenBtn.setAttribute('aria-pressed', String(isFs));
+}
+
+modalFullscreenBtn?.addEventListener('click', async () => {
+  modalFullscreenBtn.blur();
+  try {
+    if (document.fullscreenElement === liveDialog) {
+      await document.exitFullscreen();
+    } else if (liveDialog.requestFullscreen) {
+      await liveDialog.requestFullscreen();
+    }
+  } catch {
+    showToast('Fullscreen not supported in this browser mode.');
+  }
+});
+
+document.addEventListener('fullscreenchange', syncFullscreenBtnUi);
 
 function selectTab(tabId) {
   state.activeTab = tabId;
@@ -1247,7 +1273,7 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   controlState.accDy += dy;
 
   const now = performance.now();
-  if (now - controlState.lastMoveSentAt < 18) return;
+  if (now - controlState.lastMoveSentAt < 12) return;
   controlState.lastMoveSentAt = now;
 
   if (controlState.heldButton === 'right') {

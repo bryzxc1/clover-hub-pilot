@@ -584,7 +584,7 @@ class PilotAgent:
         self.last_sse_at = 0.0
         self.wake_event = threading.Event()
         self.stop_event = threading.Event()
-        self.pool = ThreadPoolExecutor(max_workers=10)
+        self.pool = ThreadPoolExecutor(max_workers=12)
         self.input_pool = ThreadPoolExecutor(max_workers=1)
         self._seen_cmd_ids: list[str] = []
         self._mouse_down_at = 0.0
@@ -596,7 +596,7 @@ class PilotAgent:
         sess = getattr(self.thread_local, "session", None)
         if sess is None:
             sess = requests.Session()
-            adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+            adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20)
             sess.mount("http://", adapter)
             sess.mount("https://", adapter)
             sess.headers.update(self.headers)
@@ -722,7 +722,7 @@ class PilotAgent:
             user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE)
             user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE)
             user32.SetForegroundWindow(hwnd)
-        time.sleep(0.005)
+        time.sleep(0.002)
 
     @staticmethod
     def _get_visible_rect(hwnd: int) -> tuple[int, int, int, int]:
@@ -739,10 +739,13 @@ class PilotAgent:
 
     @staticmethod
     def _move_cursor_abs(px: int, py: int):
-        ctypes.windll.user32.SetCursorPos(int(px), int(py))
-        # Relative 1px wiggle forces Roblox RawInput + GuiService hover to register exact pixel regardless of DPI/monitor
-        PilotAgent._send_mouse_input(0x0001, dx=1, dy=0)
-        PilotAgent._send_mouse_input(0x0001, dx=-1, dy=0)
+        u32 = ctypes.windll.user32
+        # Zero-drift hover activation: step 1px then land pixel-exact at (px, py) + 0-delta RawInput move
+        # Avoids Windows mouse-acceleration drift while forcing Roblox CoreGui & UI buttons to update hover
+        u32.SetCursorPos(int(px) + 1, int(py))
+        time.sleep(0.002)
+        u32.SetCursorPos(int(px), int(py))
+        PilotAgent._send_mouse_input(0x0001, dx=0, dy=0)
 
     @staticmethod
     def _send_mouse_input(flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0) -> int:
@@ -913,12 +916,12 @@ class PilotAgent:
                     down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        time.sleep(0.015)
+                        time.sleep(0.012)
                         self._send_mouse_input(down_flag)
-                        time.sleep(0.035)
+                        time.sleep(0.028)
                         self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        time.sleep(0.015)
+                        time.sleep(0.012)
                         sent = self._send_mouse_input(down_flag)
                         self._mouse_down_at = time.monotonic()
                         if sent == 0 and not self._uipi_warned:
@@ -926,8 +929,8 @@ class PilotAgent:
                             print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                     elif ctype == "up":
                         elapsed = time.monotonic() - self._mouse_down_at
-                        if 0 <= elapsed < 0.035:
-                            time.sleep(0.035 - elapsed)
+                        if 0 <= elapsed < 0.025:
+                            time.sleep(0.025 - elapsed)
                         self._send_mouse_input(up_flag)
                     elif ctype == "wheel":
                         delta = -120 if float(cmd.get("deltaY", 0)) > 0 else 120
@@ -943,11 +946,11 @@ class PilotAgent:
                                 self._uipi_warned = True
                                 print(f"[Agent] WARNING: SendInput key blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                         if action == "press":
-                            time.sleep(0.035)
+                            time.sleep(0.025)
                         if action in ("up", "press"):
                             elapsed = time.monotonic() - self._key_down_at.get(vk, 0.0)
-                            if 0 <= elapsed < 0.035:
-                                time.sleep(0.035 - elapsed)
+                            if 0 <= elapsed < 0.025:
+                                time.sleep(0.025 - elapsed)
                             self._send_key_input(vk, is_up=True)
             except Exception as exc:
                 print(f"[Agent] Input error: {exc}", flush=True)
@@ -1002,7 +1005,7 @@ class PilotAgent:
                         continue
                     if not self.demo:
                         active_hwnds.add(int(inst["hwnd"]))
-                    max_inflight = 5 if tier == 2 else 1
+                    max_inflight = 6 if tier == 2 else 1
                     if self.in_flight_count.get(inst_id, 0) >= max_inflight:
                         continue
                     interval_s = max(0.008, float(rule.get("intervalMs", 200)) / 1000.0)

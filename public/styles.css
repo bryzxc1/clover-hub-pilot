@@ -1814,6 +1814,37 @@ dialog[open]::backdrop,
   object-fit: contain;
 }
 
+#live-dialog:fullscreen {
+  inline-size: 100vw;
+  block-size: 100vh;
+  max-inline-size: 100vw;
+  max-block-size: 100vh;
+  border-radius: 0;
+  border: 0;
+  background: #04070d;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+#live-dialog:fullscreen .dialog-header {
+  padding: 0.55rem 1rem;
+  background: rgba(6, 12, 20, 0.92);
+}
+
+#live-dialog:fullscreen .dialog-body {
+  padding: 0.5rem 0.75rem 0.65rem;
+  grid-template-rows: 1fr auto;
+  min-block-size: 0;
+  gap: 0.5rem;
+}
+
+#live-dialog:fullscreen .live-stage {
+  aspect-ratio: auto;
+  block-size: 100%;
+  min-block-size: 0;
+  border-radius: var(--radius-sm);
+}
+
 .help-popover {
   max-inline-size: min(92vw, 27rem);
   padding: 1.2rem;

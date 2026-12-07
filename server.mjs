@@ -433,9 +433,9 @@ export function createPilotServer(options = {}) {
     }
 
     const qualityProfile = (preset, isLive) => {
-      if (preset === 'ultra') return { maxWidth: 1920, quality: 90 };
-      if (preset === 'sharp') return { maxWidth: 1280, quality: 84 };
-      return { maxWidth: isLive ? 1024 : 860, quality: isLive ? 72 : 70 };
+      if (preset === 'ultra') return { maxWidth: 1920, quality: 88 };
+      if (preset === 'sharp') return { maxWidth: 1366, quality: 82 };
+      return { maxWidth: isLive ? 1152 : 860, quality: isLive ? 78 : 72 };
     };
 
     const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
@@ -1200,6 +1200,7 @@ export function createPilotServer(options = {}) {
         }
 
         // Immediately wake any long-polling agent for THIS exact machine (zero Cloudflare SSE buffering!)
+        req.socket?.setNoDelay?.(true);
         flushAgentPoll(targetMachineId);
         return sendJson(res, 200, { ok: true });
       }
@@ -1690,6 +1691,7 @@ export function createPilotServer(options = {}) {
         }
 
         if (method === 'GET' && pathname === '/api/agent/poll') {
+          req.socket?.setNoDelay?.(true);
           const machineId = String(url.searchParams.get('machineId') || req.headers['x-machine-id'] || 'PC-1')
             .trim()
             .replace(/[^A-Za-z0-9._-]/g, '-')
