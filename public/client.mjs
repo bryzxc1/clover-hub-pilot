@@ -1136,7 +1136,16 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   e.preventDefault();
-  sendRemoteInput({ type: 'key', key: e.key, action: 'press' });
+  if (e.repeat) return;
+  sendRemoteInput({ type: 'key', key: e.key, action: 'down' });
+});
+
+window.addEventListener('keyup', (e) => {
+  if (!state.controlActive || !liveDialog.open) return;
+  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (e.key === 'Escape') return;
+  e.preventDefault();
+  sendRemoteInput({ type: 'key', key: e.key, action: 'up' });
 });
 
 function disconnectSession() {

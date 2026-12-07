@@ -675,6 +675,9 @@ class PilotAgent:
             try:
                 user32 = ctypes.windll.user32
                 if win32gui.GetForegroundWindow() != hwnd:
+                    # Windows blocks SetForegroundWindow from background processes unless Alt is tapped or threads are attached
+                    user32.keybd_event(0x12, 0x38, 0, 0)
+                    user32.keybd_event(0x12, 0x38, 0x0002, 0)
                     user32.SetForegroundWindow(hwnd)
                     time.sleep(0.03)
                 left, top, right, bottom = win32gui.GetWindowRect(hwnd)
@@ -713,13 +716,14 @@ class PilotAgent:
                     if vk is None and len(raw_k) == 1:
                         vk = ord(raw_k.upper())
                     if vk:
+                        scan = user32.MapVirtualKeyW(vk, 0)
                         action = cmd.get("action", "press")
                         if action in ("down", "press"):
-                            user32.keybd_event(vk, 0, 0, 0)
+                            user32.keybd_event(vk, scan, 0, 0)
                         if action == "press":
-                            time.sleep(0.025)
+                            time.sleep(0.035)
                         if action in ("up", "press"):
-                            user32.keybd_event(vk, 0, 0x0002, 0)
+                            user32.keybd_event(vk, scan, 0x0002, 0)
             except Exception:
                 pass
 

@@ -1657,6 +1657,14 @@ export function createPilotServer(options = {}) {
           return sendJson(res, 401, { error: 'Unauthorized agent request' });
         }
 
+        if (method === 'GET' && pathname === '/api/agent/script') {
+          const scriptPath = path.join(__dirname, 'agent.py');
+          if (!fs.existsSync(scriptPath)) return sendJson(res, 404, { error: 'agent.py not found' });
+          res.writeHead(200, { 'Content-Type': 'text/x-python; charset=utf-8', 'Cache-Control': 'no-store' });
+          fs.createReadStream(scriptPath).pipe(res);
+          return;
+        }
+
         if (method === 'GET' && pathname === '/api/agent/events') {
           openSse(res, req);
           agentStreams.add(res);
