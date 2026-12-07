@@ -450,9 +450,9 @@ function streamUrl(instanceId) {
 }
 
 function useDirectMjpeg() {
-  // Native MJPEG streams work at full speed on localhost; through Cloudflare quick-tunnels
-  // infinite multipart streams can be buffered, so use fast non-overlapping frame preloading externally!
-  return location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  // Stream Tier 2 Live/Focus directly via MJPEG (HTTP/2+ Cloudflare Named Tunnel supports continuous multipart streaming)
+  // Automatic img.onerror fallback to pipelined /frame/ handles any proxy that buffers MJPEG.
+  return true;
 }
 
 function useDirectMjpegForGrid() {
@@ -499,11 +499,11 @@ function recordClientFpsTick() {
   if (smoothed > 0) measuredFpsPill.textContent = `${smoothed} fps`;
 }
 
-// 2-slot pipelined frame fetcher for steadier FPS over Cloudflare Tunnel / internet without queue pileup
+// 4-slot pipelined frame fetcher for steadier fallback FPS without queue pileup
 function preloadAndSwap(slotKey, imgEl, placeholderEl, url) {
   let slot = state.frameFetchState.get(slotKey);
   if (!slot) {
-    slot = { inFlight: 0, maxInFlight: 2, pendingUrl: null, lastShownSeq: 0, seqCounter: 0 };
+    slot = { inFlight: 0, maxInFlight: 4, pendingUrl: null, lastShownSeq: 0, seqCounter: 0 };
     state.frameFetchState.set(slotKey, slot);
   }
   if (slot.inFlight >= slot.maxInFlight) {
@@ -688,6 +688,7 @@ function openLiveModal(inst) {
 
 liveDialog.addEventListener('close', () => {
   liveDialog.returnValue = '';
+  releaseAllHeldInputs();
   stopImgStream(liveFrameImg);
   state.modalInstanceId = null;
   renderActiveViewMode();
@@ -1068,15 +1069,77 @@ function renderDashboard(group) {
   updateControlButtonUi();
 }
 
+const controlState = {
+  heldButton: null,
+  pointerId: null,
+  lastX: 0,
+  lastY: 0,
+  lastMoveSentAt: 0,
+  accDx: 0,
+  accDy: 0,
+  heldKeys: new Map(), // code -> key
+};
+
+function getNormalizedImageCoords(e, imgEl) {
+  const rect = imgEl.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const natW = imgEl.naturalWidth || rect.width;
+  const natH = imgEl.naturalHeight || rect.height;
+  const imgAspect = natW / natH;
+  const boxAspect = rect.width / rect.height;
+
+  let renderW = rect.width;
+  let renderH = rect.height;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (boxAspect > imgAspect) {
+    renderW = rect.height * imgAspect;
+    offsetX = (rect.width - renderW) / 2;
+  } else {
+    renderH = rect.width / imgAspect;
+    offsetY = (rect.height - renderH) / 2;
+  }
+
+  const x = (e.clientX - rect.left - offsetX) / renderW;
+  const y = (e.clientY - rect.top - offsetY) / renderH;
+  return {
+    x: Math.max(0, Math.min(1, x)),
+    y: Math.max(0, Math.min(1, y)),
+  };
+}
+
+function releaseAllHeldInputs() {
+  if (controlState.heldButton) {
+    sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: controlState.heldButton });
+    controlState.heldButton = null;
+    controlState.pointerId = null;
+  }
+  for (const [code, key] of controlState.heldKeys.entries()) {
+    sendRemoteInput({ type: 'key', key, code, action: 'up' });
+  }
+  controlState.heldKeys.clear();
+  controlState.accDx = 0;
+  controlState.accDy = 0;
+}
+
 function updateControlButtonUi() {
   if (!modalControlBtn) return;
   const allowed = Boolean(state.group?.allowControl);
   modalControlBtn.classList.toggle('hidden', !allowed);
-  if (!allowed) state.controlActive = false;
+  if (!allowed && state.controlActive) {
+    releaseAllHeldInputs();
+    state.controlActive = false;
+  }
   modalControlBtn.setAttribute('aria-pressed', String(state.controlActive));
   modalControlBtn.classList.toggle('btn-primary', state.controlActive);
   modalControlBtn.textContent = state.controlActive ? 'Control: ON' : 'Control: OFF';
-  if (liveFrameImg) liveFrameImg.style.cursor = state.controlActive ? 'crosshair' : '';
+  if (liveFrameImg) {
+    liveFrameImg.draggable = false;
+    liveFrameImg.style.cursor = state.controlActive ? 'crosshair' : '';
+    liveFrameImg.style.touchAction = state.controlActive ? 'none' : '';
+    liveFrameImg.style.userSelect = state.controlActive ? 'none' : '';
+  }
 }
 
 function sendRemoteInput(payload) {
@@ -1090,39 +1153,121 @@ function sendRemoteInput(payload) {
 
 modalControlBtn?.addEventListener('click', () => {
   if (!state.group?.allowControl) return;
-  state.controlActive = !state.controlActive;
+  if (state.controlActive) {
+    releaseAllHeldInputs();
+    state.controlActive = false;
+  } else {
+    state.controlActive = true;
+  }
+  modalControlBtn.blur();
   updateControlButtonUi();
-  showToast(state.controlActive ? 'Remote Control ON — click or type inside the stream.' : 'Remote Control OFF');
+  showToast(
+    state.controlActive
+      ? 'Remote Control ON — left click, right-drag camera, scroll & WASD active (Esc to release).'
+      : 'Remote Control OFF'
+  );
 });
 
-liveFrameImg?.addEventListener('click', (e) => {
-  if (!state.controlActive) return;
-  const rect = liveFrameImg.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  const x = (e.clientX - rect.left) / rect.width;
-  const y = (e.clientY - rect.top) / rect.height;
-  sendRemoteInput({ type: 'click', x, y, button: 'left' });
+liveFrameImg?.addEventListener('dragstart', (e) => {
+  if (state.controlActive) e.preventDefault();
 });
 
 liveFrameImg?.addEventListener('contextmenu', (e) => {
   if (!state.controlActive) return;
   e.preventDefault();
-  const rect = liveFrameImg.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  const x = (e.clientX - rect.left) / rect.width;
-  const y = (e.clientY - rect.top) / rect.height;
-  sendRemoteInput({ type: 'click', x, y, button: 'right' });
 });
+
+liveFrameImg?.addEventListener('pointerdown', (e) => {
+  if (!state.controlActive) return;
+  e.preventDefault();
+  if (document.activeElement && document.activeElement !== document.body) {
+    document.activeElement.blur?.();
+  }
+  const coords = getNormalizedImageCoords(e, liveFrameImg);
+  if (!coords) return;
+  const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
+  controlState.heldButton = button;
+  controlState.pointerId = e.pointerId;
+  controlState.lastX = e.clientX;
+  controlState.lastY = e.clientY;
+  controlState.accDx = 0;
+  controlState.accDy = 0;
+  try {
+    liveFrameImg.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore if synthetic pointer
+  }
+  sendRemoteInput({ type: 'down', x: coords.x, y: coords.y, button });
+});
+
+liveFrameImg?.addEventListener('pointermove', (e) => {
+  if (!state.controlActive || !controlState.heldButton) return;
+  e.preventDefault();
+  const dx = e.clientX - controlState.lastX;
+  const dy = e.clientY - controlState.lastY;
+  controlState.lastX = e.clientX;
+  controlState.lastY = e.clientY;
+  controlState.accDx += dx;
+  controlState.accDy += dy;
+
+  const now = performance.now();
+  if (now - controlState.lastMoveSentAt < 18) return;
+  controlState.lastMoveSentAt = now;
+
+  if (controlState.heldButton === 'right') {
+    const sendDx = Math.round(controlState.accDx * 1.6);
+    const sendDy = Math.round(controlState.accDy * 1.6);
+    controlState.accDx = 0;
+    controlState.accDy = 0;
+    if (sendDx !== 0 || sendDy !== 0) {
+      sendRemoteInput({ type: 'move_rel', dx: sendDx, dy: sendDy });
+    }
+  } else {
+    controlState.accDx = 0;
+    controlState.accDy = 0;
+    const coords = getNormalizedImageCoords(e, liveFrameImg);
+    if (coords) {
+      sendRemoteInput({ type: 'move', x: coords.x, y: coords.y, button: controlState.heldButton });
+    }
+  }
+});
+
+function handlePointerRelease(e) {
+  if (!controlState.heldButton) return;
+  const button = controlState.heldButton;
+  const pid = controlState.pointerId;
+  controlState.heldButton = null;
+  controlState.pointerId = null;
+  if (button === 'right' && (controlState.accDx || controlState.accDy)) {
+    const sendDx = Math.round(controlState.accDx * 1.6);
+    const sendDy = Math.round(controlState.accDy * 1.6);
+    if (sendDx !== 0 || sendDy !== 0) {
+      sendRemoteInput({ type: 'move_rel', dx: sendDx, dy: sendDy });
+    }
+  }
+  controlState.accDx = 0;
+  controlState.accDy = 0;
+  try {
+    if (pid !== null && liveFrameImg?.hasPointerCapture?.(pid)) {
+      liveFrameImg.releasePointerCapture(pid);
+    }
+  } catch {
+    // ignore
+  }
+  const coords = liveFrameImg ? getNormalizedImageCoords(e, liveFrameImg) : null;
+  sendRemoteInput({ type: 'up', x: coords?.x ?? 0.5, y: coords?.y ?? 0.5, button });
+}
+
+liveFrameImg?.addEventListener('pointerup', handlePointerRelease);
+liveFrameImg?.addEventListener('pointercancel', handlePointerRelease);
 
 liveFrameImg?.addEventListener(
   'wheel',
   (e) => {
     if (!state.controlActive) return;
     e.preventDefault();
-    const rect = liveFrameImg.getBoundingClientRect();
-    const x = rect.width ? (e.clientX - rect.left) / rect.width : 0.5;
-    const y = rect.height ? (e.clientY - rect.top) / rect.height : 0.5;
-    sendRemoteInput({ type: 'wheel', x, y, deltaY: e.deltaY });
+    const coords = getNormalizedImageCoords(e, liveFrameImg);
+    sendRemoteInput({ type: 'wheel', x: coords?.x ?? 0.5, y: coords?.y ?? 0.5, deltaY: e.deltaY });
   },
   { passive: false }
 );
@@ -1131,13 +1276,18 @@ window.addEventListener('keydown', (e) => {
   if (!state.controlActive || !liveDialog.open) return;
   if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (e.key === 'Escape') {
+    e.preventDefault();
+    releaseAllHeldInputs();
     state.controlActive = false;
     updateControlButtonUi();
+    showToast('Remote Control OFF');
     return;
   }
   e.preventDefault();
   if (e.repeat) return;
-  sendRemoteInput({ type: 'key', key: e.key, action: 'down' });
+  const keyCode = e.code || e.key;
+  controlState.heldKeys.set(keyCode, e.key);
+  sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'down' });
 });
 
 window.addEventListener('keyup', (e) => {
@@ -1145,7 +1295,13 @@ window.addEventListener('keyup', (e) => {
   if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (e.key === 'Escape') return;
   e.preventDefault();
-  sendRemoteInput({ type: 'key', key: e.key, action: 'up' });
+  const keyCode = e.code || e.key;
+  controlState.heldKeys.delete(keyCode);
+  sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'up' });
+});
+
+window.addEventListener('blur', () => {
+  if (state.controlActive) releaseAllHeldInputs();
 });
 
 function disconnectSession() {

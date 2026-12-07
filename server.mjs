@@ -415,9 +415,9 @@ export function createPilotServer(options = {}) {
     }
 
     const qualityProfile = (preset, isLive) => {
-      if (preset === 'ultra') return { maxWidth: 1920, quality: 92 };
-      if (preset === 'sharp') return { maxWidth: 1280, quality: 86 };
-      return { maxWidth: isLive ? 1120 : 960, quality: 76 };
+      if (preset === 'ultra') return { maxWidth: 1920, quality: 90 };
+      if (preset === 'sharp') return { maxWidth: 1280, quality: 84 };
+      return { maxWidth: isLive ? 1024 : 860, quality: isLive ? 72 : 70 };
     };
 
     const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
@@ -1160,22 +1160,28 @@ export function createPilotServer(options = {}) {
           type: String(body.type || 'click').slice(0, 16),
           x: Math.max(0, Math.min(1, Number(body.x) || 0)),
           y: Math.max(0, Math.min(1, Number(body.y) || 0)),
+          dx: Math.max(-400, Math.min(400, Math.round(Number(body.dx) || 0))),
+          dy: Math.max(-400, Math.min(400, Math.round(Number(body.dy) || 0))),
           button: String(body.button || 'left').slice(0, 8),
           deltaY: Number(body.deltaY) || 0,
           key: String(body.key || '').slice(0, 24),
+          code: String(body.code || '').slice(0, 24),
           action: String(body.action || 'press').slice(0, 8),
         };
 
-        let queue = agentCommands.get(cmd.machineId);
-        if (!queue) {
-          queue = [];
-          agentCommands.set(cmd.machineId, queue);
-        }
-        queue.push(cmd);
-        if (queue.length > 60) queue.shift();
-
+        let deliveredViaSse = false;
         for (const aRes of agentStreams) {
           sendSse(aRes, 'input', cmd);
+          deliveredViaSse = true;
+        }
+        if (!deliveredViaSse) {
+          let queue = agentCommands.get(cmd.machineId);
+          if (!queue) {
+            queue = [];
+            agentCommands.set(cmd.machineId, queue);
+          }
+          queue.push(cmd);
+          if (queue.length > 60) queue.shift();
         }
         return sendJson(res, 200, { ok: true });
       }

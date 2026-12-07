@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import requests
+from requests.adapters import HTTPAdapter
 from PIL import Image, ImageDraw, ImageGrab, ImageStat
 
 try:
@@ -583,13 +584,18 @@ class PilotAgent:
         self.last_sse_at = 0.0
         self.wake_event = threading.Event()
         self.stop_event = threading.Event()
-        self.pool = ThreadPoolExecutor(max_workers=6)
+        self.pool = ThreadPoolExecutor(max_workers=10)
+        self.input_pool = ThreadPoolExecutor(max_workers=1)
+        self._seen_cmd_ids: list[str] = []
         self.wgc_pool = WgcPool()
 
     def get_session(self) -> requests.Session:
         sess = getattr(self.thread_local, "session", None)
         if sess is None:
             sess = requests.Session()
+            adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+            sess.mount("http://", adapter)
+            sess.mount("https://", adapter)
             sess.headers.update(self.headers)
             self.thread_local.session = sess
         return sess
@@ -614,7 +620,7 @@ class PilotAgent:
                         time.sleep(3)
                         continue
                     event_name = ""
-                    for raw in resp.iter_lines(decode_unicode=True):
+                    for raw in resp.iter_lines(chunk_size=1, decode_unicode=True):
                         if self.stop_event.is_set():
                             break
                         if raw is None:
@@ -630,7 +636,7 @@ class PilotAgent:
                         elif raw.startswith("data:") and event_name == "input":
                             cmd = json.loads(raw[5:].strip())
                             if cmd.get("machineId") == self.machine_id:
-                                self.pool.submit(self.execute_remote_input, cmd)
+                                self.input_pool.submit(self.execute_remote_input, cmd)
             except Exception:
                 time.sleep(2)
 
@@ -655,7 +661,7 @@ class PilotAgent:
                     with self.lock:
                         self.demand = data.get("demand", {})
                     for cmd in data.get("commands", []):
-                        self.pool.submit(self.execute_remote_input, cmd)
+                        self.input_pool.submit(self.execute_remote_input, cmd)
                     self.wake_event.set()
                 elif resp.status_code == 401:
                     print("[Agent] Unauthorized! Check --token or data/local-secrets.json", flush=True)
@@ -665,67 +671,212 @@ class PilotAgent:
             sse_fresh = (time.monotonic() - self.last_sse_at) < 12.0
             self.stop_event.wait(5.0 if sse_fresh else 2.0)
 
+    def _focus_window(self, hwnd: int):
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        if win32gui.GetForegroundWindow() == hwnd:
+            return
+        fg = user32.GetForegroundWindow()
+        fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+        cur_tid = kernel32.GetCurrentThreadId()
+        attached_fg = False
+        attached_target = False
+        try:
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            if target_tid and target_tid != cur_tid:
+                attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached_target:
+                user32.AttachThreadInput(cur_tid, target_tid, False)
+            if attached_fg:
+                user32.AttachThreadInput(cur_tid, fg_tid, False)
+        time.sleep(0.004)
+
+    @staticmethod
+    def _send_mouse_input(flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0):
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+        extra = ctypes.c_ulong(0)
+        inp = INPUT(
+            type=0,
+            union=_INPUT_UNION(
+                mi=MOUSEINPUT(
+                    dx=int(dx),
+                    dy=int(dy),
+                    mouseData=ctypes.c_uint32(int(mouse_data)).value,
+                    dwFlags=int(flags),
+                    time=0,
+                    dwExtraInfo=ctypes.pointer(extra),
+                )
+            ),
+        )
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+    @staticmethod
+    def _send_key_input(vk: int, is_up: bool = False):
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", wintypes.WORD),
+                ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+
+        class MOUSEINPUT_PAD(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT_PAD)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+        user32 = ctypes.windll.user32
+        scan = user32.MapVirtualKeyW(int(vk), 0)
+        flags = 0x0008  # KEYEVENTF_SCANCODE (required for Roblox DirectInput/RawInput)
+        if vk in (0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E, 0xA3, 0xA5):
+            flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
+        if is_up:
+            flags |= 0x0002  # KEYEVENTF_KEYUP
+        extra = ctypes.c_ulong(0)
+        inp = INPUT(
+            type=1,
+            union=_INPUT_UNION(
+                ki=KEYBDINPUT(
+                    wVk=0 if scan else int(vk),
+                    wScan=int(scan),
+                    dwFlags=flags if scan else (0x0002 if is_up else 0),
+                    time=0,
+                    dwExtraInfo=ctypes.pointer(extra),
+                )
+            ),
+        )
+        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+    @staticmethod
+    def _resolve_vk(raw_key: str, raw_code: str) -> int | None:
+        code_map = {
+            "Space": 0x20, "Enter": 0x0D, "NumpadEnter": 0x0D, "Escape": 0x1B, "Tab": 0x09,
+            "Backspace": 0x08, "ShiftLeft": 0xA0, "ShiftRight": 0xA1, "ControlLeft": 0xA2,
+            "ControlRight": 0xA3, "AltLeft": 0xA4, "AltRight": 0xA5,
+            "ArrowUp": 0x26, "ArrowDown": 0x28, "ArrowLeft": 0x25, "ArrowRight": 0x27,
+            "Backquote": 0xC0, "Minus": 0xBD, "Equal": 0xBB, "BracketLeft": 0xDB,
+            "BracketRight": 0xDD, "Backslash": 0xDC, "Semicolon": 0xBA, "Quote": 0xDE,
+            "Comma": 0xBC, "Period": 0xBE, "Slash": 0xBF, "Delete": 0x2E,
+        }
+        if raw_code in code_map:
+            return code_map[raw_code]
+        if raw_code.startswith("Key") and len(raw_code) == 4:
+            return ord(raw_code[3].upper())
+        if raw_code.startswith("Digit") and len(raw_code) == 6:
+            return ord(raw_code[5])
+        if raw_code.startswith("F") and raw_code[1:].isdigit():
+            fn = int(raw_code[1:])
+            if 1 <= fn <= 12:
+                return 0x6F + fn
+
+        key_map = {
+            " ": 0x20, "Space": 0x20, "Enter": 0x0D, "Escape": 0x1B, "Tab": 0x09,
+            "Backspace": 0x08, "Shift": 0x10, "Control": 0x11, "Alt": 0x12,
+            "ArrowUp": 0x26, "ArrowDown": 0x28, "ArrowLeft": 0x25, "ArrowRight": 0x27,
+            "/": 0xBF, "`": 0xC0, "-": 0xBD, "=": 0xBB,
+        }
+        if raw_key in key_map:
+            return key_map[raw_key]
+        if len(raw_key) == 1 and raw_key.isalnum():
+            return ord(raw_key.upper())
+        return None
+
     def execute_remote_input(self, cmd: dict):
         if self.demo or not HAS_WIN32:
             return
+        cmd_id = str(cmd.get("id") or "")
+        if cmd_id:
+            if cmd_id in self._seen_cmd_ids:
+                return
+            self._seen_cmd_ids.append(cmd_id)
+            if len(self._seen_cmd_ids) > 200:
+                del self._seen_cmd_ids[:100]
+
         hwnd = int(cmd.get("hwnd") or 0)
         if not hwnd or not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):
             return
         with self.input_lock:
             try:
                 user32 = ctypes.windll.user32
-                if win32gui.GetForegroundWindow() != hwnd:
-                    # Windows blocks SetForegroundWindow from background processes unless Alt is tapped or threads are attached
-                    user32.keybd_event(0x12, 0x38, 0, 0)
-                    user32.keybd_event(0x12, 0x38, 0x0002, 0)
-                    user32.SetForegroundWindow(hwnd)
-                    time.sleep(0.005)
-                left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-                w = max(1, right - left)
-                h = max(1, bottom - top)
                 ctype = cmd.get("type", "click")
 
-                if ctype in ("click", "down", "up", "move", "wheel"):
+                if ctype != "move_rel":
+                    self._focus_window(hwnd)
+
+                if ctype == "move_rel":
+                    dx = int(cmd.get("dx") or 0)
+                    dy = int(cmd.get("dy") or 0)
+                    if dx != 0 or dy != 0:
+                        self._send_mouse_input(0x0001, dx=dx, dy=dy)
+                elif ctype in ("click", "down", "up", "move", "wheel"):
+                    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+                    w = max(1, right - left)
+                    h = max(1, bottom - top)
                     nx = max(0.0, min(1.0, float(cmd.get("x", 0.5))))
                     ny = max(0.0, min(1.0, float(cmd.get("y", 0.5))))
                     px = int(left + nx * w)
                     py = int(top + ny * h)
                     user32.SetCursorPos(px, py)
                     btn = cmd.get("button", "left")
-                    down_flag = 0x0008 if btn == "right" else 0x0002
-                    up_flag = 0x0010 if btn == "right" else 0x0004
+                    down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
+                    up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        user32.mouse_event(down_flag, 0, 0, 0, 0)
-                        time.sleep(0.008)
-                        user32.mouse_event(up_flag, 0, 0, 0, 0)
+                        time.sleep(0.003)
+                        self._send_mouse_input(down_flag)
+                        time.sleep(0.015)
+                        self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        user32.mouse_event(down_flag, 0, 0, 0, 0)
+                        time.sleep(0.002)
+                        self._send_mouse_input(down_flag)
                     elif ctype == "up":
-                        user32.mouse_event(up_flag, 0, 0, 0, 0)
+                        self._send_mouse_input(up_flag)
                     elif ctype == "wheel":
                         delta = -120 if float(cmd.get("deltaY", 0)) > 0 else 120
-                        user32.mouse_event(0x0800, 0, 0, delta, 0)
+                        self._send_mouse_input(0x0800, mouse_data=delta)
                 elif ctype == "key":
-                    vk_map = {
-                        " ": 0x20, "Space": 0x20, "Enter": 0x0D, "Escape": 0x1B, "Tab": 0x09,
-                        "Backspace": 0x08, "Shift": 0x10, "Control": 0x11,
-                        "ArrowUp": 0x26, "ArrowDown": 0x28, "ArrowLeft": 0x25, "ArrowRight": 0x27,
-                    }
-                    raw_k = str(cmd.get("key", ""))
-                    vk = vk_map.get(raw_k)
-                    if vk is None and len(raw_k) == 1:
-                        vk = ord(raw_k.upper())
+                    vk = self._resolve_vk(str(cmd.get("key", "")), str(cmd.get("code", "")))
                     if vk:
-                        scan = user32.MapVirtualKeyW(vk, 0)
                         action = cmd.get("action", "press")
                         if action in ("down", "press"):
-                            user32.keybd_event(vk, scan, 0, 0)
+                            self._send_key_input(vk, is_up=False)
                         if action == "press":
-                            time.sleep(0.035)
+                            time.sleep(0.03)
                         if action in ("up", "press"):
-                            user32.keybd_event(vk, scan, 0x0002, 0)
-            except Exception:
-                pass
+                            self._send_key_input(vk, is_up=True)
+            except Exception as exc:
+                print(f"[Agent] Input error: {exc}", flush=True)
 
     def _capture_and_upload(self, inst_id: str, inst: dict, rule: dict):
         try:
@@ -759,7 +910,6 @@ class PilotAgent:
         finally:
             with self.lock:
                 self.in_flight_count[inst_id] = max(0, self.in_flight_count.get(inst_id, 1) - 1)
-                self.last_capture_at[inst_id] = time.monotonic()
             self.wake_event.set()
 
     def capture_loop(self):
@@ -778,13 +928,14 @@ class PilotAgent:
                         continue
                     if not self.demo:
                         active_hwnds.add(int(inst["hwnd"]))
-                    max_inflight = 3 if tier == 2 else 1
+                    max_inflight = 5 if tier == 2 else 1
                     if self.in_flight_count.get(inst_id, 0) >= max_inflight:
                         continue
                     interval_s = max(0.008, float(rule.get("intervalMs", 200)) / 1000.0)
                     last_t = self.last_capture_at.get(inst_id, 0.0)
                     due_in = (last_t + interval_s) - now
                     if due_in <= 0:
+                        self.last_capture_at[inst_id] = now
                         self.in_flight_count[inst_id] = self.in_flight_count.get(inst_id, 0) + 1
                         self.pool.submit(self._capture_and_upload, inst_id, dict(inst), dict(rule))
                     else:
@@ -793,7 +944,7 @@ class PilotAgent:
             if not self.demo:
                 self.wgc_pool.sync_active(active_hwnds)
 
-            self.wake_event.wait(timeout=max(0.005, min(next_wait, 0.5)))
+            self.wake_event.wait(timeout=max(0.002, min(next_wait, 0.5)))
             self.wake_event.clear()
 
     def run(self):
