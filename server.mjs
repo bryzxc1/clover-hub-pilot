@@ -135,6 +135,7 @@ export function createPilotServer(options = {}) {
       last_resumed_at INTEGER,
       ends_at INTEGER,
       privacy_mode INTEGER NOT NULL DEFAULT 0,
+      allow_control INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
     );
 
@@ -189,6 +190,7 @@ export function createPilotServer(options = {}) {
   // Non-destructive migration for existing local SQLite databases
   for (const alter of [
     'ALTER TABLE groups ADD COLUMN ends_at INTEGER',
+    'ALTER TABLE groups ADD COLUMN allow_control INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE instances ADD COLUMN agent_id TEXT',
     "ALTER TABLE instances ADD COLUMN machine_id TEXT NOT NULL DEFAULT 'PC-1'",
     'ALTER TABLE instances ADD COLUMN account_key TEXT',
@@ -250,6 +252,7 @@ export function createPilotServer(options = {}) {
   const rateLimits = new Map(); // key -> { count, resetAt }
   const agentHeartbeats = new Map(); // machineId -> lastHeartbeatAt (supports 3+ simultaneous Pilot PCs!)
   const machineLastSeen = new Map(); // machineId -> lastSeenAt (retained after disconnect for admin monitoring)
+  const agentCommands = new Map(); // machineId -> Array<inputCmd>
   const adminMonitor = { active: false, previewAll: false, watchInstanceId: null, updatedAt: 0 };
 
   if (startupFramesGuard) purgeInvalidAndStaleInstances();
@@ -342,6 +345,7 @@ export function createPilotServer(options = {}) {
     const status = effectiveStatus(group, nowMs);
     const remainingSec = computeRemainingSec(group, nowMs);
     const groupMasked = Boolean(group.privacy_mode);
+    const allowControl = Boolean(group.allow_control);
     const instances = listInstancesForGroup(group.id).map((inst) => {
       const masked = groupMasked || Boolean(inst.privacy_mode);
       const frameMeta = frames.get(inst.id);
@@ -366,6 +370,7 @@ export function createPilotServer(options = {}) {
       remainingSec,
       endsAt: group.ends_at || (group.last_resumed_at ? group.last_resumed_at + remainingSec * 1000 : null),
       privacyMode: groupMasked,
+      allowControl,
       serverNowMs: nowMs,
       instances,
     };
@@ -517,6 +522,7 @@ export function createPilotServer(options = {}) {
         remainingSec: computeRemainingSec(g, nowMs),
         endsAt: g.ends_at || null,
         privacyMode: Boolean(g.privacy_mode),
+        allowControl: Boolean(g.allow_control),
         createdAt: g.created_at,
         viewersOnline: vs.count,
         liveViewers: vs.liveCount,
@@ -1132,6 +1138,48 @@ export function createPilotServer(options = {}) {
         });
       }
 
+      if (method === 'POST' && pathname === '/api/client/input') {
+        const body = await readJson(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        const instanceId = String(body.instanceId || '').trim();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Invalid access code' });
+        if (effectiveStatus(group) === 'COMPLETED') return sendJson(res, 403, { error: 'Session ended' });
+        if (!group.allow_control) return sendJson(res, 403, { error: 'Remote control is disabled for this session' });
+        if (group.privacy_mode) return sendJson(res, 403, { error: 'Privacy Shield is active' });
+
+        const inst = db.prepare('SELECT id, hwnd, machine_id, group_id, is_online, privacy_mode FROM instances WHERE id = ?').get(instanceId);
+        if (!inst || inst.group_id !== group.id || inst.privacy_mode || !inst.is_online) {
+          return sendJson(res, 403, { error: 'Instance not controllable' });
+        }
+
+        const cmd = {
+          id: crypto.randomUUID(),
+          machineId: inst.machine_id || 'PC-1',
+          hwnd: inst.hwnd,
+          type: String(body.type || 'click').slice(0, 16),
+          x: Math.max(0, Math.min(1, Number(body.x) || 0)),
+          y: Math.max(0, Math.min(1, Number(body.y) || 0)),
+          button: String(body.button || 'left').slice(0, 8),
+          deltaY: Number(body.deltaY) || 0,
+          key: String(body.key || '').slice(0, 24),
+          action: String(body.action || 'press').slice(0, 8),
+        };
+
+        let queue = agentCommands.get(cmd.machineId);
+        if (!queue) {
+          queue = [];
+          agentCommands.set(cmd.machineId, queue);
+        }
+        queue.push(cmd);
+        if (queue.length > 60) queue.shift();
+
+        for (const aRes of agentStreams) {
+          sendSse(aRes, 'input', cmd);
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
       if (method === 'GET' && pathname.startsWith('/api/client/stream/')) {
         const instanceId = decodeURIComponent(pathname.slice('/api/client/stream/'.length));
         const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
@@ -1340,7 +1388,9 @@ export function createPilotServer(options = {}) {
             let clientName = group.client_name;
             let notes = group.notes;
             let privacyMode = group.privacy_mode;
+            let allowControl = group.allow_control;
             let code = group.code;
+            if (typeof body.allowControl === 'boolean') allowControl = body.allowControl ? 1 : 0;
 
             if (typeof body.clientName === 'string' && body.clientName.trim()) {
               clientName = body.clientName.trim().slice(0, 80);
@@ -1394,9 +1444,9 @@ export function createPilotServer(options = {}) {
 
             db.prepare(`
               UPDATE groups
-              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, ends_at = ?, privacy_mode = ?
+              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, ends_at = ?, privacy_mode = ?, allow_control = ?
               WHERE id = ?
-            `).run(code, clientName, notes, status, durationSec, remainingSec, lastResumedAt, endsAt, privacyMode, groupId);
+            `).run(code, clientName, notes, status, durationSec, remainingSec, lastResumedAt, endsAt, privacyMode, allowControl, groupId);
 
             if (Array.isArray(body.instanceIds)) {
               const desired = new Set(body.instanceIds.map(String));
@@ -1767,7 +1817,9 @@ export function createPilotServer(options = {}) {
             broadcastGroupUpdate(gid);
           }
           broadcastAdminState();
-          return sendJson(res, 200, { ok: true, machineId, demand: computeDemandMap(now), serverNowMs: now });
+          const pendingCommands = agentCommands.get(machineId) || [];
+          agentCommands.delete(machineId);
+          return sendJson(res, 200, { ok: true, machineId, demand: computeDemandMap(now), commands: pendingCommands, serverNowMs: now });
         }
 
         if (method === 'POST' && pathname.startsWith('/api/agent/frame/')) {

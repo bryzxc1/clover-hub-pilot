@@ -97,6 +97,7 @@ const focusBackBtn = document.getElementById('focus-back-btn');
 
 const liveDialog = document.getElementById('live-dialog');
 const liveDialogTitle = document.getElementById('live-dialog-title');
+const modalControlBtn = document.getElementById('modal-control-btn');
 const liveFrameImg = document.getElementById('live-frame-img');
 const livePlaceholder = document.getElementById('live-placeholder');
 const liveStatusText = document.getElementById('live-status-text');
@@ -128,6 +129,7 @@ const state = {
   fallbackFrameTimer: null,
   activeTab: 'overview',
   modalInstanceId: null,
+  controlActive: false,
   fps: Number(localStorage.getItem('clover_pilot_fps') || '15'),
   quality: localStorage.getItem('clover_pilot_quality') || 'sharp',
   cardWidths: loadCardWidths(),
@@ -1063,7 +1065,79 @@ function renderDashboard(group) {
   renderTabs();
   renderActiveViewMode();
   updateClockUi();
+  updateControlButtonUi();
 }
+
+function updateControlButtonUi() {
+  if (!modalControlBtn) return;
+  const allowed = Boolean(state.group?.allowControl);
+  modalControlBtn.classList.toggle('hidden', !allowed);
+  if (!allowed) state.controlActive = false;
+  modalControlBtn.setAttribute('aria-pressed', String(state.controlActive));
+  modalControlBtn.classList.toggle('btn-primary', state.controlActive);
+  modalControlBtn.textContent = state.controlActive ? 'Control: ON' : 'Control: OFF';
+  if (liveFrameImg) liveFrameImg.style.cursor = state.controlActive ? 'crosshair' : '';
+}
+
+function sendRemoteInput(payload) {
+  if (!state.controlActive || !state.group?.allowControl || !state.modalInstanceId || !state.code) return;
+  fetch('/api/client/input', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: state.code, instanceId: state.modalInstanceId, ...payload }),
+  }).catch(() => {});
+}
+
+modalControlBtn?.addEventListener('click', () => {
+  if (!state.group?.allowControl) return;
+  state.controlActive = !state.controlActive;
+  updateControlButtonUi();
+  showToast(state.controlActive ? 'Remote Control ON — click or type inside the stream.' : 'Remote Control OFF');
+});
+
+liveFrameImg?.addEventListener('click', (e) => {
+  if (!state.controlActive) return;
+  const rect = liveFrameImg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = (e.clientX - rect.left) / rect.width;
+  const y = (e.clientY - rect.top) / rect.height;
+  sendRemoteInput({ type: 'click', x, y, button: 'left' });
+});
+
+liveFrameImg?.addEventListener('contextmenu', (e) => {
+  if (!state.controlActive) return;
+  e.preventDefault();
+  const rect = liveFrameImg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = (e.clientX - rect.left) / rect.width;
+  const y = (e.clientY - rect.top) / rect.height;
+  sendRemoteInput({ type: 'click', x, y, button: 'right' });
+});
+
+liveFrameImg?.addEventListener(
+  'wheel',
+  (e) => {
+    if (!state.controlActive) return;
+    e.preventDefault();
+    const rect = liveFrameImg.getBoundingClientRect();
+    const x = rect.width ? (e.clientX - rect.left) / rect.width : 0.5;
+    const y = rect.height ? (e.clientY - rect.top) / rect.height : 0.5;
+    sendRemoteInput({ type: 'wheel', x, y, deltaY: e.deltaY });
+  },
+  { passive: false }
+);
+
+window.addEventListener('keydown', (e) => {
+  if (!state.controlActive || !liveDialog.open) return;
+  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (e.key === 'Escape') {
+    state.controlActive = false;
+    updateControlButtonUi();
+    return;
+  }
+  e.preventDefault();
+  sendRemoteInput({ type: 'key', key: e.key, action: 'press' });
+});
 
 function disconnectSession() {
   clearInterval(state.liveKeepaliveTimer);

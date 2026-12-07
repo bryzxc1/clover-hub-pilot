@@ -610,7 +610,7 @@ function renderGroups(force = false) {
 
   const sig = JSON.stringify([
     query,
-    groups.map((g) => [g.id, g.clientName, g.code, g.status, g.privacyMode, g.viewersOnline, g.liveViewers]),
+    groups.map((g) => [g.id, g.clientName, g.code, g.status, g.privacyMode, g.allowControl, g.viewersOnline, g.liveViewers]),
     state.data.instances.map((i) => [i.id, i.groupId, i.label, i.accountUsername, i.isOnline]),
   ]);
   if (!force && sig === state.lastGroupsSig) {
@@ -802,7 +802,24 @@ function renderGroups(force = false) {
     moreBtn.append(createIcon('more'));
     moreBtn.addEventListener('click', () => openMorePopover(g));
 
-    secondaryGroup.append(privacyBtn, moreBtn);
+    const controlBtn = document.createElement('button');
+    controlBtn.type = 'button';
+    controlBtn.className = g.allowControl ? 'btn btn-primary btn-sm' : 'btn btn-sm';
+    controlBtn.append(createIcon('monitor'), document.createTextNode(g.allowControl ? 'Control ON' : 'Control OFF'));
+    controlBtn.title = 'Allow this client to click & type on their assigned Roblox window';
+    controlBtn.addEventListener('click', async () => {
+      try {
+        await api(`/api/admin/groups/${encodeURIComponent(g.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ allowControl: !g.allowControl }),
+        });
+        showToast(!g.allowControl ? 'Remote Control enabled for this client.' : 'Remote Control disabled.');
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    secondaryGroup.append(controlBtn, privacyBtn, moreBtn);
     actionBar.append(primaryGroup, secondaryGroup);
 
     li.append(head, linkedSummary, actionBar);

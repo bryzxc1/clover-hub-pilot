@@ -574,6 +574,7 @@ class PilotAgent:
         self.thread_local = threading.local()
 
         self.lock = threading.Lock()
+        self.input_lock = threading.Lock()
         self.demand: dict[str, dict] = {}
         self.instances: dict[str, dict] = {}
         self.last_capture_at: dict[str, float] = {}
@@ -626,6 +627,10 @@ class PilotAgent:
                                 self.demand = payload.get("demand", {})
                                 self.last_sse_at = time.monotonic()
                             self.wake_event.set()
+                        elif raw.startswith("data:") and event_name == "input":
+                            cmd = json.loads(raw[5:].strip())
+                            if cmd.get("machineId") == self.machine_id:
+                                self.pool.submit(self.execute_remote_input, cmd)
             except Exception:
                 time.sleep(2)
 
@@ -649,6 +654,8 @@ class PilotAgent:
                     data = resp.json()
                     with self.lock:
                         self.demand = data.get("demand", {})
+                    for cmd in data.get("commands", []):
+                        self.pool.submit(self.execute_remote_input, cmd)
                     self.wake_event.set()
                 elif resp.status_code == 401:
                     print("[Agent] Unauthorized! Check --token or data/local-secrets.json", flush=True)
@@ -657,6 +664,64 @@ class PilotAgent:
             # Faster 2s sync if SSE is buffered by an edge tunnel, 5s otherwise
             sse_fresh = (time.monotonic() - self.last_sse_at) < 12.0
             self.stop_event.wait(5.0 if sse_fresh else 2.0)
+
+    def execute_remote_input(self, cmd: dict):
+        if self.demo or not HAS_WIN32:
+            return
+        hwnd = int(cmd.get("hwnd") or 0)
+        if not hwnd or not win32gui.IsWindow(hwnd) or win32gui.IsIconic(hwnd):
+            return
+        with self.input_lock:
+            try:
+                user32 = ctypes.windll.user32
+                if win32gui.GetForegroundWindow() != hwnd:
+                    user32.SetForegroundWindow(hwnd)
+                    time.sleep(0.03)
+                left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+                w = max(1, right - left)
+                h = max(1, bottom - top)
+                ctype = cmd.get("type", "click")
+
+                if ctype in ("click", "down", "up", "move", "wheel"):
+                    nx = max(0.0, min(1.0, float(cmd.get("x", 0.5))))
+                    ny = max(0.0, min(1.0, float(cmd.get("y", 0.5))))
+                    px = int(left + nx * w)
+                    py = int(top + ny * h)
+                    user32.SetCursorPos(px, py)
+                    btn = cmd.get("button", "left")
+                    down_flag = 0x0008 if btn == "right" else 0x0002
+                    up_flag = 0x0010 if btn == "right" else 0x0004
+                    if ctype == "click":
+                        user32.mouse_event(down_flag, 0, 0, 0, 0)
+                        time.sleep(0.02)
+                        user32.mouse_event(up_flag, 0, 0, 0, 0)
+                    elif ctype == "down":
+                        user32.mouse_event(down_flag, 0, 0, 0, 0)
+                    elif ctype == "up":
+                        user32.mouse_event(up_flag, 0, 0, 0, 0)
+                    elif ctype == "wheel":
+                        delta = -120 if float(cmd.get("deltaY", 0)) > 0 else 120
+                        user32.mouse_event(0x0800, 0, 0, delta, 0)
+                elif ctype == "key":
+                    vk_map = {
+                        " ": 0x20, "Space": 0x20, "Enter": 0x0D, "Escape": 0x1B, "Tab": 0x09,
+                        "Backspace": 0x08, "Shift": 0x10, "Control": 0x11,
+                        "ArrowUp": 0x26, "ArrowDown": 0x28, "ArrowLeft": 0x25, "ArrowRight": 0x27,
+                    }
+                    raw_k = str(cmd.get("key", ""))
+                    vk = vk_map.get(raw_k)
+                    if vk is None and len(raw_k) == 1:
+                        vk = ord(raw_k.upper())
+                    if vk:
+                        action = cmd.get("action", "press")
+                        if action in ("down", "press"):
+                            user32.keybd_event(vk, 0, 0, 0)
+                        if action == "press":
+                            time.sleep(0.025)
+                        if action in ("up", "press"):
+                            user32.keybd_event(vk, 0, 0x0002, 0)
+            except Exception:
+                pass
 
     def _capture_and_upload(self, inst_id: str, inst: dict, rule: dict):
         try:

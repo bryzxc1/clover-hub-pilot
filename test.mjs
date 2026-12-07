@@ -629,3 +629,71 @@ test('Shop Catalog API: starts empty, admin-only CRUD for categories and product
     await cleanup();
   }
 });
+
+test('Remote Control: blocked by default, allowed only for assigned instance when allowControl=true', async () => {
+  const { baseUrl, cleanup } = await startTempServer();
+  try {
+    await fetch(`${baseUrl}/api/agent/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
+      body: JSON.stringify({
+        machineId: 'PC-1',
+        instances: [
+          { id: 'PC-1:win-1', hwnd: 111, pid: 10, processName: 'RobloxPlayerBeta.exe', windowTitle: 'Roblox', label: 'A1' },
+          { id: 'PC-1:win-2', hwnd: 222, pid: 11, processName: 'RobloxPlayerBeta.exe', windowTitle: 'Roblox', label: 'A2' },
+        ],
+      }),
+    });
+
+    const grp = await (
+      await fetch(`${baseUrl}/api/admin/groups`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+        body: JSON.stringify({ clientName: 'CtrlClient', durationMinutes: 30, instanceIds: ['PC-1:win-1'] }),
+      })
+    ).json();
+
+    // Default: allowControl is false -> 403
+    const denied = await fetch(`${baseUrl}/api/client/input`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: grp.code, instanceId: 'PC-1:win-1', type: 'click', x: 0.5, y: 0.5 }),
+    });
+    assert.equal(denied.status, 403);
+
+    // Enable allowControl
+    await fetch(`${baseUrl}/api/admin/groups/${grp.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': 'adm_test_secret_1234' },
+      body: JSON.stringify({ allowControl: true }),
+    });
+
+    // Unassigned instance still 403
+    const otherDenied = await fetch(`${baseUrl}/api/client/input`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: grp.code, instanceId: 'PC-1:win-2', type: 'click', x: 0.5, y: 0.5 }),
+    });
+    assert.equal(otherDenied.status, 403);
+
+    // Assigned instance succeeds and queues command for PC-1
+    const okRes = await fetch(`${baseUrl}/api/client/input`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: grp.code, instanceId: 'PC-1:win-1', type: 'click', x: 0.5, y: 0.5 }),
+    });
+    assert.equal(okRes.status, 200);
+
+    const hb = await (
+      await fetch(`${baseUrl}/api/agent/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
+        body: JSON.stringify({ machineId: 'PC-1', instances: [] }),
+      })
+    ).json();
+    assert.equal(hb.commands.length, 1);
+    assert.equal(hb.commands[0].hwnd, 111);
+  } finally {
+    await cleanup();
+  }
+});
