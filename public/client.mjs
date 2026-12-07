@@ -1091,13 +1091,13 @@ async function flushInputQueue() {
   controlState.flushing = true;
   try {
     while (controlState.queue.length > 0) {
-      const payload = controlState.queue.shift();
+      const batch = controlState.queue.splice(0, 20);
       if (!state.group?.allowControl || !state.modalInstanceId || !state.code) break;
       try {
         await fetch('/api/client/input', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: state.code, instanceId: state.modalInstanceId, ...payload }),
+          body: JSON.stringify({ code: state.code, instanceId: state.modalInstanceId, events: batch }),
         });
       } catch {
         // ignore transient network blip
@@ -1237,18 +1237,7 @@ liveFrameImg?.addEventListener('pointerdown', (e) => {
 });
 
 liveFrameImg?.addEventListener('pointermove', (e) => {
-  if (!state.controlActive) return;
-  const now = performance.now();
-  if (!controlState.heldButton) {
-    // Send throttled hover moves so Roblox UI buttons highlight & register left-click reliably
-    if (now - controlState.lastHoverSentAt < 45) return;
-    controlState.lastHoverSentAt = now;
-    const coords = getNormalizedImageCoords(e, liveFrameImg);
-    if (coords) {
-      sendRemoteInput({ type: 'move', x: coords.x, y: coords.y, button: 'left' });
-    }
-    return;
-  }
+  if (!state.controlActive || !controlState.heldButton) return;
   e.preventDefault();
   const dx = e.clientX - controlState.lastX;
   const dy = e.clientY - controlState.lastY;
@@ -1257,6 +1246,7 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   controlState.accDx += dx;
   controlState.accDy += dy;
 
+  const now = performance.now();
   if (now - controlState.lastMoveSentAt < 18) return;
   controlState.lastMoveSentAt = now;
 

@@ -587,6 +587,9 @@ class PilotAgent:
         self.pool = ThreadPoolExecutor(max_workers=10)
         self.input_pool = ThreadPoolExecutor(max_workers=1)
         self._seen_cmd_ids: list[str] = []
+        self._mouse_down_at = 0.0
+        self._key_down_at: dict[int, float] = {}
+        self._uipi_warned = False
         self.wgc_pool = WgcPool()
 
     def get_session(self) -> requests.Session:
@@ -639,6 +642,25 @@ class PilotAgent:
                                 self.input_pool.submit(self.execute_remote_input, cmd)
             except Exception:
                 time.sleep(2)
+
+    def input_poll_loop(self):
+        url = f"{self.server_url}/api/agent/poll?machineId={quote(self.machine_id, safe='')}"
+        sess = requests.Session()
+        adapter = HTTPAdapter(pool_connections=2, pool_maxsize=4)
+        sess.mount("http://", adapter)
+        sess.mount("https://", adapter)
+        sess.headers.update(self.headers)
+        while not self.stop_event.is_set():
+            try:
+                resp = sess.get(url, timeout=(5, 30))
+                if resp.status_code == 200:
+                    data = resp.json()
+                    for cmd in data.get("commands", []):
+                        self.input_pool.submit(self.execute_remote_input, cmd)
+                else:
+                    time.sleep(1.5)
+            except Exception:
+                time.sleep(1.0)
 
     def heartbeat_loop(self):
         url = f"{self.server_url}/api/agent/heartbeat"
@@ -717,19 +739,13 @@ class PilotAgent:
 
     @staticmethod
     def _move_cursor_abs(px: int, py: int):
-        user32 = ctypes.windll.user32
-        user32.SetCursorPos(int(px), int(py))
-        vx = user32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
-        vy = user32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
-        vw = max(1, user32.GetSystemMetrics(78))  # SM_CXVIRTUALSCREEN
-        vh = max(1, user32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
-        abs_x = int(((px - vx) * 65535) / max(1, vw - 1))
-        abs_y = int(((py - vy) * 65535) / max(1, vh - 1))
-        # MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK -> updates Roblox UI hover & hit-test
-        PilotAgent._send_mouse_input(0x0001 | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
+        ctypes.windll.user32.SetCursorPos(int(px), int(py))
+        # Relative 1px wiggle forces Roblox RawInput + GuiService hover to register exact pixel regardless of DPI/monitor
+        PilotAgent._send_mouse_input(0x0001, dx=1, dy=0)
+        PilotAgent._send_mouse_input(0x0001, dx=-1, dy=0)
 
     @staticmethod
-    def _send_mouse_input(flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0):
+    def _send_mouse_input(flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0) -> int:
         class MOUSEINPUT(ctypes.Structure):
             _fields_ = [
                 ("dx", wintypes.LONG),
@@ -759,10 +775,13 @@ class PilotAgent:
                 )
             ),
         )
-        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        u32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+        u32.SendInput.restype = wintypes.UINT
+        return int(u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
 
     @staticmethod
-    def _send_key_input(vk: int, is_up: bool = False):
+    def _send_key_input(vk: int, is_up: bool = False) -> int:
         class KEYBDINPUT(ctypes.Structure):
             _fields_ = [
                 ("wVk", wintypes.WORD),
@@ -788,10 +807,10 @@ class PilotAgent:
         class INPUT(ctypes.Structure):
             _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
 
-        user32 = ctypes.windll.user32
-        scan = user32.MapVirtualKeyW(int(vk), 0)
-        # Send BOTH wVk and wScan (without KEYEVENTF_SCANCODE stripping wVk) so
-        # Roblox DirectInput movement (WASD/Space/Shift) AND UserInputService/Chat/UI all receive every key.
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        u32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+        u32.SendInput.restype = wintypes.UINT
+        scan = u32.MapVirtualKeyW(int(vk), 0)
         flags = 0
         if vk in (0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E, 0xA3, 0xA5):
             flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
@@ -809,7 +828,7 @@ class PilotAgent:
                 )
             ),
         )
-        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        return int(u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
 
     @staticmethod
     def _resolve_vk(raw_key: str, raw_code: str) -> int | None:
@@ -877,7 +896,10 @@ class PilotAgent:
                     dx = int(cmd.get("dx") or 0)
                     dy = int(cmd.get("dy") or 0)
                     if dx != 0 or dy != 0:
-                        self._send_mouse_input(0x0001, dx=dx, dy=dy)
+                        sent = self._send_mouse_input(0x0001, dx=dx, dy=dy)
+                        if sent == 0 and not self._uipi_warned:
+                            self._uipi_warned = True
+                            print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                 elif ctype in ("click", "down", "up", "move", "wheel"):
                     left, top, right, bottom = self._get_visible_rect(hwnd)
                     w = max(1, right - left)
@@ -891,15 +913,21 @@ class PilotAgent:
                     down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        time.sleep(0.008)
+                        time.sleep(0.015)
                         self._send_mouse_input(down_flag)
-                        time.sleep(0.025)
+                        time.sleep(0.035)
                         self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        time.sleep(0.008)
-                        self._send_mouse_input(down_flag)
+                        time.sleep(0.015)
+                        sent = self._send_mouse_input(down_flag)
+                        self._mouse_down_at = time.monotonic()
+                        if sent == 0 and not self._uipi_warned:
+                            self._uipi_warned = True
+                            print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                     elif ctype == "up":
-                        time.sleep(0.004)
+                        elapsed = time.monotonic() - self._mouse_down_at
+                        if 0 <= elapsed < 0.035:
+                            time.sleep(0.035 - elapsed)
                         self._send_mouse_input(up_flag)
                     elif ctype == "wheel":
                         delta = -120 if float(cmd.get("deltaY", 0)) > 0 else 120
@@ -909,10 +937,17 @@ class PilotAgent:
                     if vk:
                         action = cmd.get("action", "press")
                         if action in ("down", "press"):
-                            self._send_key_input(vk, is_up=False)
+                            sent = self._send_key_input(vk, is_up=False)
+                            self._key_down_at[vk] = time.monotonic()
+                            if sent == 0 and not self._uipi_warned:
+                                self._uipi_warned = True
+                                print(f"[Agent] WARNING: SendInput key blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                         if action == "press":
-                            time.sleep(0.03)
+                            time.sleep(0.035)
                         if action in ("up", "press"):
+                            elapsed = time.monotonic() - self._key_down_at.get(vk, 0.0)
+                            if 0 <= elapsed < 0.035:
+                                time.sleep(0.035 - elapsed)
                             self._send_key_input(vk, is_up=True)
             except Exception as exc:
                 print(f"[Agent] Input error: {exc}", flush=True)
@@ -996,8 +1031,10 @@ class PilotAgent:
         mode = "DEMO (3 simulated accounts)" if self.demo else f"WINDOWS CAPTURE (filter={self.filter_terms or 'ALL'}, {cap_backend})"
         print(f"[Agent:{self.machine_id}] Starting Clover Hub Pilot Agent -> {self.server_url} | Mode: {mode} | Encoder: {enc}", flush=True)
         t_sse = threading.Thread(target=self.sse_demand_loop, daemon=True)
+        t_poll = threading.Thread(target=self.input_poll_loop, daemon=True)
         t_hb = threading.Thread(target=self.heartbeat_loop, daemon=True)
         t_sse.start()
+        t_poll.start()
         t_hb.start()
         try:
             self.capture_loop()

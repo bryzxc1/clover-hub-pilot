@@ -253,6 +253,24 @@ export function createPilotServer(options = {}) {
   const agentHeartbeats = new Map(); // machineId -> lastHeartbeatAt (supports 3+ simultaneous Pilot PCs!)
   const machineLastSeen = new Map(); // machineId -> lastSeenAt (retained after disconnect for admin monitoring)
   const agentCommands = new Map(); // machineId -> Array<inputCmd>
+  const agentPollWaiters = new Map(); // machineId -> Set<{ res, timer }>
+
+  function flushAgentPoll(machineId) {
+    const waiters = agentPollWaiters.get(machineId);
+    if (!waiters || waiters.size === 0) return false;
+    const cmds = agentCommands.get(machineId) || [];
+    if (cmds.length === 0) return false;
+    agentCommands.delete(machineId);
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      if (!waiter.res.writableEnded) {
+        sendJson(waiter.res, 200, { ok: true, commands: cmds });
+      }
+    }
+    waiters.clear();
+    agentPollWaiters.delete(machineId);
+    return true;
+  }
   const adminMonitor = { active: false, previewAll: false, watchInstanceId: null, updatedAt: 0 };
 
   if (startupFramesGuard) purgeInvalidAndStaleInstances();
@@ -1153,36 +1171,36 @@ export function createPilotServer(options = {}) {
           return sendJson(res, 403, { error: 'Instance not controllable' });
         }
 
-        const cmd = {
-          id: crypto.randomUUID(),
-          machineId: inst.machine_id || 'PC-1',
-          hwnd: inst.hwnd,
-          type: String(body.type || 'click').slice(0, 16),
-          x: Math.max(0, Math.min(1, Number(body.x) || 0)),
-          y: Math.max(0, Math.min(1, Number(body.y) || 0)),
-          dx: Math.max(-400, Math.min(400, Math.round(Number(body.dx) || 0))),
-          dy: Math.max(-400, Math.min(400, Math.round(Number(body.dy) || 0))),
-          button: String(body.button || 'left').slice(0, 8),
-          deltaY: Number(body.deltaY) || 0,
-          key: String(body.key || '').slice(0, 24),
-          code: String(body.code || '').slice(0, 24),
-          action: String(body.action || 'press').slice(0, 8),
-        };
+        const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 30) : [body];
+        const targetMachineId = inst.machine_id || 'PC-1';
+        let queue = agentCommands.get(targetMachineId);
+        if (!queue) {
+          queue = [];
+          agentCommands.set(targetMachineId, queue);
+        }
 
-        let deliveredViaSse = false;
-        for (const aRes of agentStreams) {
-          sendSse(aRes, 'input', cmd);
-          deliveredViaSse = true;
-        }
-        if (!deliveredViaSse) {
-          let queue = agentCommands.get(cmd.machineId);
-          if (!queue) {
-            queue = [];
-            agentCommands.set(cmd.machineId, queue);
-          }
+        for (const ev of rawEvents) {
+          const cmd = {
+            id: crypto.randomUUID(),
+            machineId: targetMachineId,
+            hwnd: inst.hwnd,
+            type: String(ev.type || 'click').slice(0, 16),
+            x: Math.max(0, Math.min(1, Number(ev.x) || 0)),
+            y: Math.max(0, Math.min(1, Number(ev.y) || 0)),
+            dx: Math.max(-400, Math.min(400, Math.round(Number(ev.dx) || 0))),
+            dy: Math.max(-400, Math.min(400, Math.round(Number(ev.dy) || 0))),
+            button: String(ev.button || 'left').slice(0, 8),
+            deltaY: Number(ev.deltaY) || 0,
+            key: String(ev.key || '').slice(0, 24),
+            code: String(ev.code || '').slice(0, 24),
+            action: String(ev.action || 'press').slice(0, 8),
+          };
           queue.push(cmd);
-          if (queue.length > 60) queue.shift();
+          if (queue.length > 80) queue.shift();
         }
+
+        // Immediately wake any long-polling agent for THIS exact machine (zero Cloudflare SSE buffering!)
+        flushAgentPoll(targetMachineId);
         return sendJson(res, 200, { ok: true });
       }
 
@@ -1668,6 +1686,38 @@ export function createPilotServer(options = {}) {
           if (!fs.existsSync(scriptPath)) return sendJson(res, 404, { error: 'agent.py not found' });
           res.writeHead(200, { 'Content-Type': 'text/x-python; charset=utf-8', 'Cache-Control': 'no-store' });
           fs.createReadStream(scriptPath).pipe(res);
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/agent/poll') {
+          const machineId = String(url.searchParams.get('machineId') || req.headers['x-machine-id'] || 'PC-1')
+            .trim()
+            .replace(/[^A-Za-z0-9._-]/g, '-')
+            .slice(0, 40) || 'PC-1';
+          const queued = agentCommands.get(machineId);
+          if (queued && queued.length > 0) {
+            agentCommands.delete(machineId);
+            return sendJson(res, 200, { ok: true, commands: queued });
+          }
+          let waiters = agentPollWaiters.get(machineId);
+          if (!waiters) {
+            waiters = new Set();
+            agentPollWaiters.set(machineId, waiters);
+          }
+          const waiter = {
+            res,
+            timer: setTimeout(() => {
+              waiters.delete(waiter);
+              if (waiters.size === 0) agentPollWaiters.delete(machineId);
+              if (!res.writableEnded) sendJson(res, 200, { ok: true, commands: [] });
+            }, 22_000),
+          };
+          waiters.add(waiter);
+          req.on('close', () => {
+            clearTimeout(waiter.timer);
+            waiters.delete(waiter);
+            if (waiters.size === 0) agentPollWaiters.delete(machineId);
+          });
           return;
         }
 

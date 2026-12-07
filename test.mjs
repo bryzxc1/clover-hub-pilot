@@ -676,23 +676,31 @@ test('Remote Control: blocked by default, allowed only for assigned instance whe
     });
     assert.equal(otherDenied.status, 403);
 
-    // Assigned instance succeeds and queues command for PC-1
+    // Assigned instance succeeds and wakes instant long-poll (/api/agent/poll) with batched events
+    const pollPromise = fetch(`${baseUrl}/api/agent/poll?machineId=PC-1`, {
+      headers: { 'X-Agent-Token': 'agt_test_secret_5678' },
+    }).then((r) => r.json());
+
+    await new Promise((r) => setTimeout(r, 20));
     const okRes = await fetch(`${baseUrl}/api/client/input`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: grp.code, instanceId: 'PC-1:win-1', type: 'click', x: 0.5, y: 0.5 }),
+      body: JSON.stringify({
+        code: grp.code,
+        instanceId: 'PC-1:win-1',
+        events: [
+          { type: 'down', x: 0.5, y: 0.5, button: 'left' },
+          { type: 'up', x: 0.5, y: 0.5, button: 'left' },
+          { type: 'key', key: 'w', code: 'KeyW', action: 'down' },
+        ],
+      }),
     });
     assert.equal(okRes.status, 200);
 
-    const hb = await (
-      await fetch(`${baseUrl}/api/agent/heartbeat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Agent-Token': 'agt_test_secret_5678' },
-        body: JSON.stringify({ machineId: 'PC-1', instances: [] }),
-      })
-    ).json();
-    assert.equal(hb.commands.length, 1);
-    assert.equal(hb.commands[0].hwnd, 111);
+    const polled = await pollPromise;
+    assert.equal(polled.commands.length, 3);
+    assert.equal(polled.commands[0].hwnd, 111);
+    assert.equal(polled.commands[2].code, 'KeyW');
   } finally {
     await cleanup();
   }
