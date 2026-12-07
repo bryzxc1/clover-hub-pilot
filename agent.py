@@ -578,7 +578,7 @@ class PilotAgent:
         self.demand: dict[str, dict] = {}
         self.instances: dict[str, dict] = {}
         self.last_capture_at: dict[str, float] = {}
-        self.in_flight: set[str] = set()
+        self.in_flight_count: dict[str, int] = {}
         self.frame_seq: dict[str, int] = {}
         self.last_sse_at = 0.0
         self.wake_event = threading.Event()
@@ -679,7 +679,7 @@ class PilotAgent:
                     user32.keybd_event(0x12, 0x38, 0, 0)
                     user32.keybd_event(0x12, 0x38, 0x0002, 0)
                     user32.SetForegroundWindow(hwnd)
-                    time.sleep(0.03)
+                    time.sleep(0.005)
                 left, top, right, bottom = win32gui.GetWindowRect(hwnd)
                 w = max(1, right - left)
                 h = max(1, bottom - top)
@@ -696,7 +696,7 @@ class PilotAgent:
                     up_flag = 0x0010 if btn == "right" else 0x0004
                     if ctype == "click":
                         user32.mouse_event(down_flag, 0, 0, 0, 0)
-                        time.sleep(0.02)
+                        time.sleep(0.008)
                         user32.mouse_event(up_flag, 0, 0, 0, 0)
                     elif ctype == "down":
                         user32.mouse_event(down_flag, 0, 0, 0, 0)
@@ -758,7 +758,7 @@ class PilotAgent:
             pass
         finally:
             with self.lock:
-                self.in_flight.discard(inst_id)
+                self.in_flight_count[inst_id] = max(0, self.in_flight_count.get(inst_id, 1) - 1)
                 self.last_capture_at[inst_id] = time.monotonic()
             self.wake_event.set()
 
@@ -778,13 +778,14 @@ class PilotAgent:
                         continue
                     if not self.demo:
                         active_hwnds.add(int(inst["hwnd"]))
-                    if inst_id in self.in_flight:
+                    max_inflight = 3 if tier == 2 else 1
+                    if self.in_flight_count.get(inst_id, 0) >= max_inflight:
                         continue
                     interval_s = max(0.008, float(rule.get("intervalMs", 200)) / 1000.0)
                     last_t = self.last_capture_at.get(inst_id, 0.0)
                     due_in = (last_t + interval_s) - now
                     if due_in <= 0:
-                        self.in_flight.add(inst_id)
+                        self.in_flight_count[inst_id] = self.in_flight_count.get(inst_id, 0) + 1
                         self.pool.submit(self._capture_and_upload, inst_id, dict(inst), dict(rule))
                     else:
                         next_wait = min(next_wait, due_in)
