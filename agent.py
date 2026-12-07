@@ -349,7 +349,7 @@ class WgcSession:
         for border in (False, None):
             try:
                 cap = WindowsCapture(
-                    cursor_capture=False,
+                    cursor_capture=True,
                     draw_border=border,
                     minimum_update_interval=8,
                     window_hwnd=self.hwnd,
@@ -739,12 +739,7 @@ class PilotAgent:
 
     @staticmethod
     def _move_cursor_abs(px: int, py: int):
-        u32 = ctypes.windll.user32
-        # Zero-drift hover activation: step 1px then land pixel-exact at (px, py) + 0-delta RawInput move
-        # Avoids Windows mouse-acceleration drift while forcing Roblox CoreGui & UI buttons to update hover
-        u32.SetCursorPos(int(px) + 1, int(py))
-        time.sleep(0.002)
-        u32.SetCursorPos(int(px), int(py))
+        ctypes.windll.user32.SetCursorPos(int(px), int(py))
         PilotAgent._send_mouse_input(0x0001, dx=0, dy=0)
 
     @staticmethod
@@ -903,7 +898,15 @@ class PilotAgent:
                         if sent == 0 and not self._uipi_warned:
                             self._uipi_warned = True
                             print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
-                elif ctype in ("click", "down", "up", "move", "wheel"):
+                elif ctype == "up":
+                    btn = cmd.get("button", "left")
+                    up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
+                    # Never move/wiggle cursor on button release so Roblox GuiButton clicks are never cancelled as drags
+                    elapsed = time.monotonic() - self._mouse_down_at
+                    if 0 <= elapsed < 0.042:
+                        time.sleep(0.042 - elapsed)
+                    self._send_mouse_input(up_flag)
+                elif ctype in ("click", "down", "move", "wheel"):
                     left, top, right, bottom = self._get_visible_rect(hwnd)
                     w = max(1, right - left)
                     h = max(1, bottom - top)
@@ -916,22 +919,17 @@ class PilotAgent:
                     down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        time.sleep(0.012)
+                        time.sleep(0.010)
                         self._send_mouse_input(down_flag)
-                        time.sleep(0.028)
+                        time.sleep(0.045)
                         self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        time.sleep(0.012)
+                        time.sleep(0.010)
                         sent = self._send_mouse_input(down_flag)
                         self._mouse_down_at = time.monotonic()
                         if sent == 0 and not self._uipi_warned:
                             self._uipi_warned = True
                             print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
-                    elif ctype == "up":
-                        elapsed = time.monotonic() - self._mouse_down_at
-                        if 0 <= elapsed < 0.025:
-                            time.sleep(0.025 - elapsed)
-                        self._send_mouse_input(up_flag)
                     elif ctype == "wheel":
                         delta = -120 if float(cmd.get("deltaY", 0)) > 0 else 120
                         self._send_mouse_input(0x0800, mouse_data=delta)

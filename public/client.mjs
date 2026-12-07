@@ -1263,7 +1263,18 @@ liveFrameImg?.addEventListener('pointerdown', (e) => {
 });
 
 liveFrameImg?.addEventListener('pointermove', (e) => {
-  if (!state.controlActive || !controlState.heldButton) return;
+  if (!state.controlActive) return;
+  const now = performance.now();
+  if (!controlState.heldButton) {
+    // Non-blocking coalesced hover sync (only when queue is idle, max 25Hz) so live cursor tracks smoothly without delaying clicks
+    if (controlState.flushing || now - controlState.lastHoverSentAt < 40) return;
+    controlState.lastHoverSentAt = now;
+    const coords = getNormalizedImageCoords(e, liveFrameImg);
+    if (coords) {
+      sendRemoteInput({ type: 'move', x: coords.x, y: coords.y, button: 'left' });
+    }
+    return;
+  }
   e.preventDefault();
   const dx = e.clientX - controlState.lastX;
   const dy = e.clientY - controlState.lastY;
@@ -1272,7 +1283,6 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   controlState.accDx += dx;
   controlState.accDy += dy;
 
-  const now = performance.now();
   if (now - controlState.lastMoveSentAt < 12) return;
   controlState.lastMoveSentAt = now;
 
