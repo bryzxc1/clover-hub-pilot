@@ -694,7 +694,39 @@ class PilotAgent:
                 user32.AttachThreadInput(cur_tid, target_tid, False)
             if attached_fg:
                 user32.AttachThreadInput(cur_tid, fg_tid, False)
-        time.sleep(0.004)
+        if win32gui.GetForegroundWindow() != hwnd:
+            # Force Z-order foreground fallback if Windows resisted background focus switch
+            SWP_NOMOVE_NOSIZE = 0x0001 | 0x0002
+            user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE)
+            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE)
+            user32.SetForegroundWindow(hwnd)
+        time.sleep(0.005)
+
+    @staticmethod
+    def _get_visible_rect(hwnd: int) -> tuple[int, int, int, int]:
+        try:
+            rect = wintypes.RECT()
+            res = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)
+            )
+            if res == 0 and rect.right > rect.left and rect.bottom > rect.top:
+                return rect.left, rect.top, rect.right, rect.bottom
+        except Exception:
+            pass
+        return win32gui.GetWindowRect(hwnd)
+
+    @staticmethod
+    def _move_cursor_abs(px: int, py: int):
+        user32 = ctypes.windll.user32
+        user32.SetCursorPos(int(px), int(py))
+        vx = user32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+        vy = user32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
+        vw = max(1, user32.GetSystemMetrics(78))  # SM_CXVIRTUALSCREEN
+        vh = max(1, user32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
+        abs_x = int(((px - vx) * 65535) / max(1, vw - 1))
+        abs_y = int(((py - vy) * 65535) / max(1, vh - 1))
+        # MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK -> updates Roblox UI hover & hit-test
+        PilotAgent._send_mouse_input(0x0001 | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
 
     @staticmethod
     def _send_mouse_input(flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0):
@@ -705,7 +737,7 @@ class PilotAgent:
                 ("mouseData", wintypes.DWORD),
                 ("dwFlags", wintypes.DWORD),
                 ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+                ("dwExtraInfo", ctypes.c_size_t),
             ]
 
         class _INPUT_UNION(ctypes.Union):
@@ -714,7 +746,6 @@ class PilotAgent:
         class INPUT(ctypes.Structure):
             _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
 
-        extra = ctypes.c_ulong(0)
         inp = INPUT(
             type=0,
             union=_INPUT_UNION(
@@ -724,7 +755,7 @@ class PilotAgent:
                     mouseData=ctypes.c_uint32(int(mouse_data)).value,
                     dwFlags=int(flags),
                     time=0,
-                    dwExtraInfo=ctypes.pointer(extra),
+                    dwExtraInfo=0,
                 )
             ),
         )
@@ -738,7 +769,7 @@ class PilotAgent:
                 ("wScan", wintypes.WORD),
                 ("dwFlags", wintypes.DWORD),
                 ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+                ("dwExtraInfo", ctypes.c_size_t),
             ]
 
         class MOUSEINPUT_PAD(ctypes.Structure):
@@ -748,7 +779,7 @@ class PilotAgent:
                 ("mouseData", wintypes.DWORD),
                 ("dwFlags", wintypes.DWORD),
                 ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong)),
+                ("dwExtraInfo", ctypes.c_size_t),
             ]
 
         class _INPUT_UNION(ctypes.Union):
@@ -759,21 +790,22 @@ class PilotAgent:
 
         user32 = ctypes.windll.user32
         scan = user32.MapVirtualKeyW(int(vk), 0)
-        flags = 0x0008  # KEYEVENTF_SCANCODE (required for Roblox DirectInput/RawInput)
+        # Send BOTH wVk and wScan (without KEYEVENTF_SCANCODE stripping wVk) so
+        # Roblox DirectInput movement (WASD/Space/Shift) AND UserInputService/Chat/UI all receive every key.
+        flags = 0
         if vk in (0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E, 0xA3, 0xA5):
             flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
         if is_up:
             flags |= 0x0002  # KEYEVENTF_KEYUP
-        extra = ctypes.c_ulong(0)
         inp = INPUT(
             type=1,
             union=_INPUT_UNION(
                 ki=KEYBDINPUT(
-                    wVk=0 if scan else int(vk),
+                    wVk=int(vk),
                     wScan=int(scan),
-                    dwFlags=flags if scan else (0x0002 if is_up else 0),
+                    dwFlags=flags,
                     time=0,
-                    dwExtraInfo=ctypes.pointer(extra),
+                    dwExtraInfo=0,
                 )
             ),
         )
@@ -784,11 +816,12 @@ class PilotAgent:
         code_map = {
             "Space": 0x20, "Enter": 0x0D, "NumpadEnter": 0x0D, "Escape": 0x1B, "Tab": 0x09,
             "Backspace": 0x08, "ShiftLeft": 0xA0, "ShiftRight": 0xA1, "ControlLeft": 0xA2,
-            "ControlRight": 0xA3, "AltLeft": 0xA4, "AltRight": 0xA5,
+            "ControlRight": 0xA3, "AltLeft": 0xA4, "AltRight": 0xA5, "CapsLock": 0x14,
             "ArrowUp": 0x26, "ArrowDown": 0x28, "ArrowLeft": 0x25, "ArrowRight": 0x27,
+            "Insert": 0x2D, "Delete": 0x2E, "Home": 0x24, "End": 0x23, "PageUp": 0x21, "PageDown": 0x22,
             "Backquote": 0xC0, "Minus": 0xBD, "Equal": 0xBB, "BracketLeft": 0xDB,
             "BracketRight": 0xDD, "Backslash": 0xDC, "Semicolon": 0xBA, "Quote": 0xDE,
-            "Comma": 0xBC, "Period": 0xBE, "Slash": 0xBF, "Delete": 0x2E,
+            "Comma": 0xBC, "Period": 0xBE, "Slash": 0xBF,
         }
         if raw_code in code_map:
             return code_map[raw_code]
@@ -796,6 +829,8 @@ class PilotAgent:
             return ord(raw_code[3].upper())
         if raw_code.startswith("Digit") and len(raw_code) == 6:
             return ord(raw_code[5])
+        if raw_code.startswith("Numpad") and len(raw_code) == 7 and raw_code[6].isdigit():
+            return 0x60 + int(raw_code[6])
         if raw_code.startswith("F") and raw_code[1:].isdigit():
             fn = int(raw_code[1:])
             if 1 <= fn <= 12:
@@ -805,12 +840,16 @@ class PilotAgent:
             " ": 0x20, "Space": 0x20, "Enter": 0x0D, "Escape": 0x1B, "Tab": 0x09,
             "Backspace": 0x08, "Shift": 0x10, "Control": 0x11, "Alt": 0x12,
             "ArrowUp": 0x26, "ArrowDown": 0x28, "ArrowLeft": 0x25, "ArrowRight": 0x27,
-            "/": 0xBF, "`": 0xC0, "-": 0xBD, "=": 0xBB,
+            "Delete": 0x2E, "Insert": 0x2D, "Home": 0x24, "End": 0x23, "PageUp": 0x21, "PageDown": 0x22,
         }
         if raw_key in key_map:
             return key_map[raw_key]
-        if len(raw_key) == 1 and raw_key.isalnum():
-            return ord(raw_key.upper())
+        if len(raw_key) == 1:
+            if raw_key.isalnum():
+                return ord(raw_key.upper())
+            vk_scan = ctypes.windll.user32.VkKeyScanW(ord(raw_key))
+            if vk_scan != -1:
+                return vk_scan & 0xFF
         return None
 
     def execute_remote_input(self, cmd: dict):
@@ -829,10 +868,9 @@ class PilotAgent:
             return
         with self.input_lock:
             try:
-                user32 = ctypes.windll.user32
                 ctype = cmd.get("type", "click")
 
-                if ctype != "move_rel":
+                if ctype not in ("move_rel", "move"):
                     self._focus_window(hwnd)
 
                 if ctype == "move_rel":
@@ -841,26 +879,27 @@ class PilotAgent:
                     if dx != 0 or dy != 0:
                         self._send_mouse_input(0x0001, dx=dx, dy=dy)
                 elif ctype in ("click", "down", "up", "move", "wheel"):
-                    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+                    left, top, right, bottom = self._get_visible_rect(hwnd)
                     w = max(1, right - left)
                     h = max(1, bottom - top)
                     nx = max(0.0, min(1.0, float(cmd.get("x", 0.5))))
                     ny = max(0.0, min(1.0, float(cmd.get("y", 0.5))))
                     px = int(left + nx * w)
                     py = int(top + ny * h)
-                    user32.SetCursorPos(px, py)
+                    self._move_cursor_abs(px, py)
                     btn = cmd.get("button", "left")
                     down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        time.sleep(0.003)
+                        time.sleep(0.008)
                         self._send_mouse_input(down_flag)
-                        time.sleep(0.015)
+                        time.sleep(0.025)
                         self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        time.sleep(0.002)
+                        time.sleep(0.008)
                         self._send_mouse_input(down_flag)
                     elif ctype == "up":
+                        time.sleep(0.004)
                         self._send_mouse_input(up_flag)
                     elif ctype == "wheel":
                         delta = -120 if float(cmd.get("deltaY", 0)) > 0 else 120

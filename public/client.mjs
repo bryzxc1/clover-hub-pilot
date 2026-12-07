@@ -602,6 +602,7 @@ modalFpsSelect.addEventListener('change', () => {
   state.fps = Math.max(1, Number(modalFpsSelect.value) || 30);
   fpsSelect.value = String(state.fps);
   localStorage.setItem('clover_pilot_fps', String(state.fps));
+  modalFpsSelect.blur();
   syncViewerMode();
 });
 
@@ -609,6 +610,7 @@ qualitySelect.addEventListener('change', () => {
   state.quality = qualitySelect.value;
   modalQualitySelect.value = state.quality;
   localStorage.setItem('clover_pilot_quality', state.quality);
+  qualitySelect.blur();
   syncViewerMode();
   showToast(`Stream quality set to ${state.quality.toUpperCase()}`);
 });
@@ -617,6 +619,7 @@ modalQualitySelect.addEventListener('change', () => {
   state.quality = modalQualitySelect.value;
   qualitySelect.value = state.quality;
   localStorage.setItem('clover_pilot_quality', state.quality);
+  modalQualitySelect.blur();
   syncViewerMode();
 });
 
@@ -1075,10 +1078,52 @@ const controlState = {
   lastX: 0,
   lastY: 0,
   lastMoveSentAt: 0,
+  lastHoverSentAt: 0,
   accDx: 0,
   accDy: 0,
   heldKeys: new Map(), // code -> key
+  queue: [],
+  flushing: false,
 };
+
+async function flushInputQueue() {
+  if (controlState.flushing) return;
+  controlState.flushing = true;
+  try {
+    while (controlState.queue.length > 0) {
+      const payload = controlState.queue.shift();
+      if (!state.group?.allowControl || !state.modalInstanceId || !state.code) break;
+      try {
+        await fetch('/api/client/input', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: state.code, instanceId: state.modalInstanceId, ...payload }),
+        });
+      } catch {
+        // ignore transient network blip
+      }
+    }
+  } finally {
+    controlState.flushing = false;
+    if (controlState.queue.length > 0) flushInputQueue();
+  }
+}
+
+function sendRemoteInput(payload, forceSend = false) {
+  if ((!state.controlActive && !forceSend) || !state.group?.allowControl || !state.modalInstanceId || !state.code) return;
+  const last = controlState.queue[controlState.queue.length - 1];
+  if (last && last.type === 'move' && payload.type === 'move') {
+    // Coalesce back-to-back pointer moves so cursor stays instant without backlog
+    controlState.queue[controlState.queue.length - 1] = payload;
+  } else if (last && last.type === 'move_rel' && payload.type === 'move_rel') {
+    last.dx = Math.max(-400, Math.min(400, (last.dx || 0) + (payload.dx || 0)));
+    last.dy = Math.max(-400, Math.min(400, (last.dy || 0) + (payload.dy || 0)));
+  } else {
+    if (controlState.queue.length > 40) controlState.queue.shift();
+    controlState.queue.push(payload);
+  }
+  flushInputQueue();
+}
 
 function getNormalizedImageCoords(e, imgEl) {
   const rect = imgEl.getBoundingClientRect();
@@ -1111,12 +1156,12 @@ function getNormalizedImageCoords(e, imgEl) {
 
 function releaseAllHeldInputs() {
   if (controlState.heldButton) {
-    sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: controlState.heldButton });
+    sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: controlState.heldButton }, true);
     controlState.heldButton = null;
     controlState.pointerId = null;
   }
   for (const [code, key] of controlState.heldKeys.entries()) {
-    sendRemoteInput({ type: 'key', key, code, action: 'up' });
+    sendRemoteInput({ type: 'key', key, code, action: 'up' }, true);
   }
   controlState.heldKeys.clear();
   controlState.accDx = 0;
@@ -1140,15 +1185,6 @@ function updateControlButtonUi() {
     liveFrameImg.style.touchAction = state.controlActive ? 'none' : '';
     liveFrameImg.style.userSelect = state.controlActive ? 'none' : '';
   }
-}
-
-function sendRemoteInput(payload) {
-  if (!state.controlActive || !state.group?.allowControl || !state.modalInstanceId || !state.code) return;
-  fetch('/api/client/input', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: state.code, instanceId: state.modalInstanceId, ...payload }),
-  }).catch(() => {});
 }
 
 modalControlBtn?.addEventListener('click', () => {
@@ -1201,7 +1237,18 @@ liveFrameImg?.addEventListener('pointerdown', (e) => {
 });
 
 liveFrameImg?.addEventListener('pointermove', (e) => {
-  if (!state.controlActive || !controlState.heldButton) return;
+  if (!state.controlActive) return;
+  const now = performance.now();
+  if (!controlState.heldButton) {
+    // Send throttled hover moves so Roblox UI buttons highlight & register left-click reliably
+    if (now - controlState.lastHoverSentAt < 45) return;
+    controlState.lastHoverSentAt = now;
+    const coords = getNormalizedImageCoords(e, liveFrameImg);
+    if (coords) {
+      sendRemoteInput({ type: 'move', x: coords.x, y: coords.y, button: 'left' });
+    }
+    return;
+  }
   e.preventDefault();
   const dx = e.clientX - controlState.lastX;
   const dy = e.clientY - controlState.lastY;
@@ -1210,7 +1257,6 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   controlState.accDx += dx;
   controlState.accDy += dy;
 
-  const now = performance.now();
   if (now - controlState.lastMoveSentAt < 18) return;
   controlState.lastMoveSentAt = now;
 
@@ -1272,33 +1318,47 @@ liveFrameImg?.addEventListener(
   { passive: false }
 );
 
-window.addEventListener('keydown', (e) => {
-  if (!state.controlActive || !liveDialog.open) return;
-  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
-  if (e.key === 'Escape') {
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (!state.controlActive || !liveDialog.open) return;
+    if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.target && ['SELECT', 'BUTTON'].includes(e.target.tagName)) {
+      e.target.blur?.();
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      releaseAllHeldInputs();
+      state.controlActive = false;
+      updateControlButtonUi();
+      showToast('Remote Control OFF');
+      return;
+    }
     e.preventDefault();
-    releaseAllHeldInputs();
-    state.controlActive = false;
-    updateControlButtonUi();
-    showToast('Remote Control OFF');
-    return;
-  }
-  e.preventDefault();
-  if (e.repeat) return;
-  const keyCode = e.code || e.key;
-  controlState.heldKeys.set(keyCode, e.key);
-  sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'down' });
-});
+    e.stopPropagation();
+    if (e.repeat) return;
+    const keyCode = e.code || e.key;
+    controlState.heldKeys.set(keyCode, e.key);
+    sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'down' });
+  },
+  { capture: true }
+);
 
-window.addEventListener('keyup', (e) => {
-  if (!state.controlActive || !liveDialog.open) return;
-  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
-  if (e.key === 'Escape') return;
-  e.preventDefault();
-  const keyCode = e.code || e.key;
-  controlState.heldKeys.delete(keyCode);
-  sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'up' });
-});
+document.addEventListener(
+  'keyup',
+  (e) => {
+    if (!state.controlActive || !liveDialog.open) return;
+    if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.key === 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const keyCode = e.code || e.key;
+    controlState.heldKeys.delete(keyCode);
+    sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'up' });
+  },
+  { capture: true }
+);
 
 window.addEventListener('blur', () => {
   if (state.controlActive) releaseAllHeldInputs();
