@@ -692,10 +692,13 @@ function openLiveModal(inst) {
 
 liveDialog.addEventListener('close', () => {
   liveDialog.returnValue = '';
-  if (document.fullscreenElement === liveDialog) {
+  liveDialog.classList.remove('is-fullscreen');
+  if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
   }
+  syncFullscreenBtnUi();
   releaseAllHeldInputs();
+  closeControlWs();
   stopImgStream(liveFrameImg);
   state.modalInstanceId = null;
   renderActiveViewMode();
@@ -704,25 +707,35 @@ liveDialog.addEventListener('close', () => {
 
 function syncFullscreenBtnUi() {
   if (!modalFullscreenBtn) return;
-  const isFs = document.fullscreenElement === liveDialog;
+  const isFs = liveDialog.classList.contains('is-fullscreen') || Boolean(document.fullscreenElement);
   modalFullscreenBtn.textContent = isFs ? 'Exit Fullscreen' : 'Fullscreen';
   modalFullscreenBtn.setAttribute('aria-pressed', String(isFs));
 }
 
 modalFullscreenBtn?.addEventListener('click', async () => {
   modalFullscreenBtn.blur();
-  try {
-    if (document.fullscreenElement === liveDialog) {
-      await document.exitFullscreen();
-    } else if (liveDialog.requestFullscreen) {
-      await liveDialog.requestFullscreen();
+  const currentlyFs = liveDialog.classList.contains('is-fullscreen') || Boolean(document.fullscreenElement);
+  if (currentlyFs) {
+    liveDialog.classList.remove('is-fullscreen');
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
     }
-  } catch {
-    showToast('Fullscreen not supported in this browser mode.');
+  } else {
+    liveDialog.classList.add('is-fullscreen');
+    // Request fullscreen on documentElement (never on a top-layer <dialog>, which Chrome rejects!)
+    if (document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+    }
   }
+  syncFullscreenBtnUi();
 });
 
-document.addEventListener('fullscreenchange', syncFullscreenBtnUi);
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) {
+    liveDialog.classList.remove('is-fullscreen');
+  }
+  syncFullscreenBtnUi();
+});
 
 function selectTab(tabId) {
   state.activeTab = tabId;
@@ -1110,7 +1123,49 @@ const controlState = {
   heldKeys: new Map(), // code -> key
   queue: [],
   flushing: false,
+  ws: null,
+  wsReconnectTimer: null,
 };
+
+function closeControlWs() {
+  clearTimeout(controlState.wsReconnectTimer);
+  controlState.wsReconnectTimer = null;
+  if (controlState.ws) {
+    try {
+      controlState.ws.onclose = null;
+      controlState.ws.close();
+    } catch {
+      // ignore
+    }
+    controlState.ws = null;
+  }
+}
+
+function openControlWs() {
+  closeControlWs();
+  if (!state.controlActive || !state.group?.allowControl || !state.modalInstanceId || !state.code) return;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${location.host}/ws/control?role=client&code=${encodeURIComponent(state.code)}&instanceId=${encodeURIComponent(state.modalInstanceId)}`;
+  try {
+    const ws = new WebSocket(url);
+    controlState.ws = ws;
+    ws.onclose = () => {
+      if (controlState.ws === ws) controlState.ws = null;
+      if (state.controlActive && liveDialog.open && state.group?.allowControl) {
+        controlState.wsReconnectTimer = setTimeout(openControlWs, 1200);
+      }
+    };
+    ws.onerror = () => {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    // HTTP fallback remains active
+  }
+}
 
 async function flushInputQueue() {
   if (controlState.flushing) return;
@@ -1137,9 +1192,17 @@ async function flushInputQueue() {
 
 function sendRemoteInput(payload, forceSend = false) {
   if ((!state.controlActive && !forceSend) || !state.group?.allowControl || !state.modalInstanceId || !state.code) return;
+  // Primary: zero-latency persistent WebSocket (~15ms, no HTTP round-trip wait!)
+  if (controlState.ws && controlState.ws.readyState === WebSocket.OPEN) {
+    try {
+      controlState.ws.send(JSON.stringify(payload));
+      return;
+    } catch {
+      // fall through to HTTP fallback
+    }
+  }
   const last = controlState.queue[controlState.queue.length - 1];
   if (last && last.type === 'move' && payload.type === 'move') {
-    // Coalesce back-to-back pointer moves so cursor stays instant without backlog
     controlState.queue[controlState.queue.length - 1] = payload;
   } else if (last && last.type === 'move_rel' && payload.type === 'move_rel') {
     last.dx = Math.max(-400, Math.min(400, (last.dx || 0) + (payload.dx || 0)));
@@ -1218,14 +1281,16 @@ modalControlBtn?.addEventListener('click', () => {
   if (state.controlActive) {
     releaseAllHeldInputs();
     state.controlActive = false;
+    closeControlWs();
   } else {
     state.controlActive = true;
+    openControlWs();
   }
   modalControlBtn.blur();
   updateControlButtonUi();
   showToast(
     state.controlActive
-      ? 'Remote Control ON — left click, right-drag camera, scroll & WASD active (Esc to release).'
+      ? 'Remote Control ON (Real-Time WebSocket) — mouse & keyboard active (Esc to release).'
       : 'Remote Control OFF'
   );
 });
@@ -1266,8 +1331,9 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   if (!state.controlActive) return;
   const now = performance.now();
   if (!controlState.heldButton) {
-    // Non-blocking coalesced hover sync (only when queue is idle, max 25Hz) so live cursor tracks smoothly without delaying clicks
-    if (controlState.flushing || now - controlState.lastHoverSentAt < 40) return;
+    // With WebSocket open, send smooth 35Hz live cursor tracking; over HTTP fallback, yield while flushing
+    const wsOpen = controlState.ws && controlState.ws.readyState === WebSocket.OPEN;
+    if ((!wsOpen && controlState.flushing) || now - controlState.lastHoverSentAt < (wsOpen ? 28 : 45)) return;
     controlState.lastHoverSentAt = now;
     const coords = getNormalizedImageCoords(e, liveFrameImg);
     if (coords) {
@@ -1357,6 +1423,7 @@ document.addEventListener(
       e.stopPropagation();
       releaseAllHeldInputs();
       state.controlActive = false;
+      closeControlWs();
       updateControlButtonUi();
       showToast('Remote Control OFF');
       return;

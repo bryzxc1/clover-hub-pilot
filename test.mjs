@@ -701,6 +701,25 @@ test('Remote Control: blocked by default, allowed only for assigned instance whe
     assert.equal(polled.commands.length, 3);
     assert.equal(polled.commands[0].hwnd, 111);
     assert.equal(polled.commands[2].code, 'KeyW');
+
+    // Full-duplex WebSocket relay (/ws/control): client WS -> server -> agent WS in <50ms
+    const wsBase = baseUrl.replace(/^http:/, 'ws:');
+    const agentWs = new WebSocket(`${wsBase}/ws/control?role=agent&machineId=PC-1&token=agt_test_secret_5678`);
+    const clientWs = new WebSocket(`${wsBase}/ws/control?role=client&code=${encodeURIComponent(grp.code)}&instanceId=${encodeURIComponent('PC-1:win-1')}`);
+    await Promise.all([
+      new Promise((res, rej) => { agentWs.onopen = res; agentWs.onerror = rej; }),
+      new Promise((res, rej) => { clientWs.onopen = res; clientWs.onerror = rej; }),
+    ]);
+    const receivedPromise = new Promise((resolve) => {
+      agentWs.onmessage = (ev) => resolve(JSON.parse(ev.data));
+    });
+    clientWs.send(JSON.stringify({ type: 'down', x: 0.25, y: 0.75, button: 'left' }));
+    const relayed = await receivedPromise;
+    assert.equal(relayed.hwnd, 111);
+    assert.equal(relayed.type, 'down');
+    assert.equal(relayed.x, 0.25);
+    agentWs.close();
+    clientWs.close();
   } finally {
     await cleanup();
   }

@@ -94,7 +94,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'",
 };
 
 function parseCookies(cookieHeader) {
@@ -254,6 +254,115 @@ export function createPilotServer(options = {}) {
   const machineLastSeen = new Map(); // machineId -> lastSeenAt (retained after disconnect for admin monitoring)
   const agentCommands = new Map(); // machineId -> Array<inputCmd>
   const agentPollWaiters = new Map(); // machineId -> Set<{ res, timer }>
+  const agentWsSockets = new Map(); // machineId -> net.Socket (zero-latency full-duplex WS)
+  const clientWsSockets = new Set(); // Set<net.Socket>
+
+  function wsEncodeFrame(opcode, payloadBuf) {
+    const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(String(payloadBuf || ''), 'utf8');
+    const len = payload.length;
+    let header;
+    if (len < 126) {
+      header = Buffer.from([0x80 | opcode, len]);
+    } else if (len < 65536) {
+      header = Buffer.alloc(4);
+      header[0] = 0x80 | opcode;
+      header[1] = 126;
+      header.writeUInt16BE(len, 2);
+    } else {
+      header = Buffer.alloc(10);
+      header[0] = 0x80 | opcode;
+      header[1] = 127;
+      header.writeBigUInt64BE(BigInt(len), 2);
+    }
+    return Buffer.concat([header, payload]);
+  }
+
+  function wsSendJson(socket, obj) {
+    if (!socket || socket.destroyed || !socket.writable) return false;
+    try {
+      socket.write(wsEncodeFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8')));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function attachWsParser(socket, onText, onClose) {
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+      while (buf.length >= 2) {
+        const b0 = buf[0];
+        const b1 = buf[1];
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        let payloadLen = b1 & 0x7f;
+        let offset = 2;
+        if (payloadLen === 126) {
+          if (buf.length < 4) return;
+          payloadLen = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (buf.length < 10) return;
+          payloadLen = Number(buf.readBigUInt64BE(2));
+          offset = 10;
+        }
+        const maskLen = masked ? 4 : 0;
+        if (payloadLen > 65536) {
+          socket.destroy();
+          return;
+        }
+        if (buf.length < offset + maskLen + payloadLen) return;
+        let payload = buf.subarray(offset + maskLen, offset + maskLen + payloadLen);
+        if (masked) {
+          const mask = buf.subarray(offset, offset + 4);
+          const unmasked = Buffer.allocUnsafe(payloadLen);
+          for (let i = 0; i < payloadLen; i++) unmasked[i] = payload[i] ^ mask[i & 3];
+          payload = unmasked;
+        }
+        buf = buf.subarray(offset + maskLen + payloadLen);
+
+        if (opcode === 0x8) {
+          try {
+            socket.end(wsEncodeFrame(0x8, Buffer.alloc(0)));
+          } catch {}
+          socket.destroy();
+          return;
+        }
+        if (opcode === 0x9) {
+          try {
+            socket.write(wsEncodeFrame(0xa, payload));
+          } catch {}
+          continue;
+        }
+        if (opcode === 0x1) {
+          onText(payload.toString('utf8'));
+        }
+      }
+    });
+    socket.on('close', onClose);
+    socket.on('error', () => {
+      try {
+        socket.destroy();
+      } catch {}
+    });
+  }
+
+  function dispatchInputCommand(machineId, cmd, deferPollFlush = false) {
+    const ws = agentWsSockets.get(machineId);
+    if (ws && wsSendJson(ws, cmd)) {
+      return true;
+    }
+    let queue = agentCommands.get(machineId);
+    if (!queue) {
+      queue = [];
+      agentCommands.set(machineId, queue);
+    }
+    queue.push(cmd);
+    if (queue.length > 80) queue.shift();
+    if (!deferPollFlush) flushAgentPoll(machineId);
+    return false;
+  }
 
   function flushAgentPoll(machineId) {
     const waiters = agentPollWaiters.get(machineId);
@@ -433,9 +542,9 @@ export function createPilotServer(options = {}) {
     }
 
     const qualityProfile = (preset, isLive) => {
-      if (preset === 'ultra') return { maxWidth: 1920, quality: 88 };
-      if (preset === 'sharp') return { maxWidth: 1366, quality: 82 };
-      return { maxWidth: isLive ? 1152 : 860, quality: isLive ? 78 : 72 };
+      if (preset === 'ultra') return { maxWidth: 1920, quality: 76 };
+      if (preset === 'sharp') return { maxWidth: 1280, quality: 74 };
+      return { maxWidth: isLive ? 1024 : 860, quality: isLive ? 70 : 68 };
     };
 
     const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
@@ -1173,11 +1282,7 @@ export function createPilotServer(options = {}) {
 
         const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 30) : [body];
         const targetMachineId = inst.machine_id || 'PC-1';
-        let queue = agentCommands.get(targetMachineId);
-        if (!queue) {
-          queue = [];
-          agentCommands.set(targetMachineId, queue);
-        }
+        req.socket?.setNoDelay?.(true);
 
         for (const ev of rawEvents) {
           const cmd = {
@@ -1195,12 +1300,8 @@ export function createPilotServer(options = {}) {
             code: String(ev.code || '').slice(0, 24),
             action: String(ev.action || 'press').slice(0, 8),
           };
-          queue.push(cmd);
-          if (queue.length > 80) queue.shift();
+          dispatchInputCommand(targetMachineId, cmd, true);
         }
-
-        // Immediately wake any long-polling agent for THIS exact machine (zero Cloudflare SSE buffering!)
-        req.socket?.setNoDelay?.(true);
         flushAgentPoll(targetMachineId);
         return sendJson(res, 200, { ok: true });
       }
@@ -1948,14 +2049,169 @@ export function createPilotServer(options = {}) {
     for (const r of adminStreams) r.end();
     for (const r of agentStreams) r.end();
     for (const r of publicStreams) r.end();
+    for (const s of agentWsSockets.values()) s.destroy();
+    for (const s of clientWsSockets) s.destroy();
     viewers.clear();
     mjpegStreams.clear();
     adminStreams.clear();
     agentStreams.clear();
     publicStreams.clear();
+    agentWsSockets.clear();
+    clientWsSockets.clear();
     db.close();
     return new Promise((resolve) => server.close(resolve));
   }
+
+  server.on('upgrade', (req, socket) => {
+    try {
+      const u = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (u.pathname !== '/ws/control') {
+        socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+        return;
+      }
+      const wsKey = req.headers['sec-websocket-key'];
+      if (!wsKey) {
+        socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+        return;
+      }
+      const role = u.searchParams.get('role') || 'client';
+      if (role === 'agent') {
+        const token = String(req.headers['x-agent-token'] || u.searchParams.get('token') || '');
+        if (!safeEqual(token, secrets.agentToken)) {
+          socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          return;
+        }
+        const machineId =
+          String(u.searchParams.get('machineId') || req.headers['x-machine-id'] || 'PC-1')
+            .trim()
+            .replace(/[^A-Za-z0-9._-]/g, '-')
+            .slice(0, 40) || 'PC-1';
+        const accept = crypto
+          .createHash('sha1')
+          .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest('base64');
+        socket.setNoDelay(true);
+        socket.write(
+          `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+        );
+        const prev = agentWsSockets.get(machineId);
+        if (prev && prev !== socket) prev.destroy();
+        agentWsSockets.set(machineId, socket);
+        const queued = agentCommands.get(machineId);
+        if (queued && queued.length > 0) {
+          agentCommands.delete(machineId);
+          for (const c of queued) wsSendJson(socket, c);
+        }
+        const pingTimer = setInterval(() => {
+          if (!socket.destroyed && socket.writable) {
+            try {
+              socket.write(wsEncodeFrame(0x9, Buffer.alloc(0)));
+            } catch {}
+          }
+        }, 20_000);
+        attachWsParser(
+          socket,
+          () => {},
+          () => {
+            clearInterval(pingTimer);
+            if (agentWsSockets.get(machineId) === socket) agentWsSockets.delete(machineId);
+          }
+        );
+        return;
+      }
+
+      // Client WebSocket control channel
+      const code = String(u.searchParams.get('code') || '').trim().toUpperCase();
+      const instanceId = String(u.searchParams.get('instanceId') || '').trim();
+      const group = getGroupByCode(code);
+      if (!group || !group.allow_control || effectiveStatus(group) === 'COMPLETED') {
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return;
+      }
+      const inst = db
+        .prepare('SELECT id, hwnd, machine_id, group_id, is_online, privacy_mode FROM instances WHERE id = ?')
+        .get(instanceId);
+      if (!inst || inst.group_id !== group.id || inst.privacy_mode || !inst.is_online) {
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+        return;
+      }
+      const accept = crypto
+        .createHash('sha1')
+        .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      socket.setNoDelay(true);
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+      );
+      clientWsSockets.add(socket);
+      let lastAuthCheckAt = Date.now();
+      let cachedHwnd = inst.hwnd;
+      let cachedMachineId = inst.machine_id || 'PC-1';
+      let cachedAllowed = true;
+
+      const pingTimer = setInterval(() => {
+        if (!socket.destroyed && socket.writable) {
+          try {
+            socket.write(wsEncodeFrame(0x9, Buffer.alloc(0)));
+          } catch {}
+        }
+      }, 25_000);
+
+      attachWsParser(
+        socket,
+        (text) => {
+          const now = Date.now();
+          if (now - lastAuthCheckAt > 1500) {
+            lastAuthCheckAt = now;
+            const g = getGroupByCode(code);
+            const cur = g
+              ? db.prepare('SELECT hwnd, machine_id, group_id, is_online, privacy_mode FROM instances WHERE id = ?').get(instanceId)
+              : null;
+            cachedAllowed = Boolean(
+              g && g.allow_control && effectiveStatus(g, now) !== 'COMPLETED' && cur && cur.group_id === g.id && !cur.privacy_mode && cur.is_online
+            );
+            if (cur) {
+              cachedHwnd = cur.hwnd;
+              cachedMachineId = cur.machine_id || 'PC-1';
+            }
+          }
+          if (!cachedAllowed) {
+            socket.destroy();
+            return;
+          }
+          try {
+            const ev = JSON.parse(text);
+            const cmd = {
+              id: crypto.randomUUID(),
+              machineId: cachedMachineId,
+              hwnd: cachedHwnd,
+              type: String(ev.type || 'click').slice(0, 16),
+              x: Math.max(0, Math.min(1, Number(ev.x) || 0)),
+              y: Math.max(0, Math.min(1, Number(ev.y) || 0)),
+              dx: Math.max(-400, Math.min(400, Math.round(Number(ev.dx) || 0))),
+              dy: Math.max(-400, Math.min(400, Math.round(Number(ev.dy) || 0))),
+              button: String(ev.button || 'left').slice(0, 8),
+              deltaY: Number(ev.deltaY) || 0,
+              key: String(ev.key || '').slice(0, 24),
+              code: String(ev.code || '').slice(0, 24),
+              action: String(ev.action || 'press').slice(0, 8),
+            };
+            dispatchInputCommand(cachedMachineId, cmd);
+          } catch {
+            // ignore malformed frame
+          }
+        },
+        () => {
+          clearInterval(pingTimer);
+          clientWsSockets.delete(socket);
+        }
+      );
+    } catch {
+      try {
+        socket.destroy();
+      } catch {}
+    }
+  });
 
   return { server, db, secrets, close, computeDemandMap, checkAgentOfflineCleanup };
 }

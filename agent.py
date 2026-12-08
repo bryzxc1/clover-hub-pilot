@@ -11,6 +11,7 @@ Clover Hub Pilot — Windows Capture Agent
 from __future__ import annotations
 
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from ctypes import wintypes
@@ -20,11 +21,13 @@ import json
 import os
 import re
 import socket
+import ssl
+import struct
 import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -590,6 +593,7 @@ class PilotAgent:
         self._mouse_down_at = 0.0
         self._key_down_at: dict[int, float] = {}
         self._uipi_warned = False
+        self._ws_connected = False
         self.wgc_pool = WgcPool()
 
     def get_session(self) -> requests.Session:
@@ -643,6 +647,123 @@ class PilotAgent:
             except Exception:
                 time.sleep(2)
 
+    @staticmethod
+    def _ws_recv_exact(sock: socket.socket, n: int) -> bytes:
+        chunks = []
+        rem = n
+        while rem > 0:
+            data = sock.recv(rem)
+            if not data:
+                raise ConnectionError("WebSocket closed")
+            chunks.append(data)
+            rem -= len(data)
+        return b"".join(chunks)
+
+    @staticmethod
+    def _ws_send_masked(sock: socket.socket, opcode: int, payload: bytes = b""):
+        mask = os.urandom(4)
+        length = len(payload)
+        if length < 126:
+            header = bytes([0x80 | opcode, 0x80 | length])
+        elif length < 65536:
+            header = bytes([0x80 | opcode, 0x80 | 126]) + struct.pack("!H", length)
+        else:
+            header = bytes([0x80 | opcode, 0x80 | 127]) + struct.pack("!Q", length)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        sock.sendall(header + mask + masked)
+
+    def ws_control_loop(self):
+        parsed = urlparse(self.server_url)
+        is_tls = parsed.scheme == "https"
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if is_tls else 80)
+        path = f"/ws/control?role=agent&machineId={quote(self.machine_id, safe='')}"
+        host_hdr = f"{host}:{port}" if (parsed.port and parsed.port not in (80, 443)) else host
+
+        while not self.stop_event.is_set():
+            sock = None
+            try:
+                raw_sock = socket.create_connection((host, port), timeout=10)
+                raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                if is_tls:
+                    ctx = ssl.create_default_context()
+                    sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+                else:
+                    sock = raw_sock
+                sock.settimeout(45)
+
+                ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+                req = (
+                    f"GET {path} HTTP/1.1\r\n"
+                    f"Host: {host_hdr}\r\n"
+                    f"Upgrade: websocket\r\n"
+                    f"Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {ws_key}\r\n"
+                    f"Sec-WebSocket-Version: 13\r\n"
+                    f"X-Agent-Token: {self.token}\r\n"
+                    f"X-Machine-Id: {self.machine_id}\r\n\r\n"
+                ).encode("ascii")
+                sock.sendall(req)
+
+                hdr_buf = b""
+                while b"\r\n\r\n" not in hdr_buf:
+                    chunk = sock.recv(1024)
+                    if not chunk:
+                        raise ConnectionError("WS handshake closed")
+                    hdr_buf += chunk
+                    if len(hdr_buf) > 8192:
+                        raise ConnectionError("WS header too large")
+                status_line = hdr_buf.split(b"\r\n", 1)[0].decode("latin1", errors="ignore")
+                if "101" not in status_line:
+                    raise ConnectionError(f"WS upgrade rejected: {status_line}")
+
+                self._ws_connected = True
+                print(f"[Agent:{self.machine_id}] WebSocket control channel connected (real-time mode).", flush=True)
+                leftover = hdr_buf.split(b"\r\n\r\n", 1)[1]
+
+                def recv_exact(n: int) -> bytes:
+                    nonlocal leftover
+                    if len(leftover) >= n:
+                        out = leftover[:n]
+                        leftover = leftover[n:]
+                        return out
+                    out = leftover
+                    leftover = b""
+                    return out + self._ws_recv_exact(sock, n - len(out))
+
+                while not self.stop_event.is_set():
+                    b0, b1 = recv_exact(2)
+                    opcode = b0 & 0x0F
+                    masked = (b1 & 0x80) != 0
+                    plen = b1 & 0x7F
+                    if plen == 126:
+                        plen = struct.unpack("!H", recv_exact(2))[0]
+                    elif plen == 127:
+                        plen = struct.unpack("!Q", recv_exact(8))[0]
+                    mask_key = recv_exact(4) if masked else None
+                    payload = recv_exact(plen) if plen else b""
+                    if mask_key:
+                        payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+
+                    if opcode == 0x8:
+                        break
+                    if opcode == 0x9:
+                        self._ws_send_masked(sock, 0xA, payload)
+                    elif opcode == 0x1:
+                        cmd = json.loads(payload.decode("utf-8"))
+                        if cmd.get("machineId") == self.machine_id:
+                            self.input_pool.submit(self.execute_remote_input, cmd)
+            except Exception:
+                pass
+            finally:
+                self._ws_connected = False
+                if sock:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+            self.stop_event.wait(2.0)
+
     def input_poll_loop(self):
         url = f"{self.server_url}/api/agent/poll?machineId={quote(self.machine_id, safe='')}"
         sess = requests.Session()
@@ -651,6 +772,9 @@ class PilotAgent:
         sess.mount("https://", adapter)
         sess.headers.update(self.headers)
         while not self.stop_event.is_set():
+            if self._ws_connected:
+                self.stop_event.wait(2.0)
+                continue
             try:
                 resp = sess.get(url, timeout=(5, 30))
                 if resp.status_code == 200:
@@ -1032,9 +1156,11 @@ class PilotAgent:
         mode = "DEMO (3 simulated accounts)" if self.demo else f"WINDOWS CAPTURE (filter={self.filter_terms or 'ALL'}, {cap_backend})"
         print(f"[Agent:{self.machine_id}] Starting Clover Hub Pilot Agent -> {self.server_url} | Mode: {mode} | Encoder: {enc}", flush=True)
         t_sse = threading.Thread(target=self.sse_demand_loop, daemon=True)
+        t_ws = threading.Thread(target=self.ws_control_loop, daemon=True)
         t_poll = threading.Thread(target=self.input_poll_loop, daemon=True)
         t_hb = threading.Thread(target=self.heartbeat_loop, daemon=True)
         t_sse.start()
+        t_ws.start()
         t_poll.start()
         t_hb.start()
         try:
