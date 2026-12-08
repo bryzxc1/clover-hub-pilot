@@ -627,6 +627,10 @@ class PilotAgent:
         self._uipi_warned = False
         self._ws_connected = False
         self._latest_move_seq = 0
+        self._last_active_hwnd = 0
+        self._last_action_at = 0.0
+        self._held_keys_by_hwnd: dict[int, set[int]] = {}
+        self._held_btn_by_hwnd: dict[int, str] = {}
         self._rect_cache: dict[int, tuple[float, tuple[int, int, int, int]]] = {}
         self._metrics_cache: tuple[float, tuple[int, int, int, int]] = (0.0, (0, 0, 1920, 1080))
         self.wgc_pool = WgcPool()
@@ -1028,20 +1032,44 @@ class PilotAgent:
         with self.input_lock:
             try:
                 ctype = cmd.get("type", "click")
+                now_mono = time.monotonic()
 
+                # Multi-client guard: never let passive hover from another window steal cursor mid-action
+                if ctype == "move" and self._last_active_hwnd and hwnd != self._last_active_hwnd:
+                    if (now_mono - self._last_action_at) < 0.45 or self._held_btn_by_hwnd.get(self._last_active_hwnd):
+                        return
+
+                # Clean per-HWND context switch: release previous window's held keys/buttons before focusing new window
                 if ctype not in ("move_rel", "move"):
+                    prev_hwnd = self._last_active_hwnd
+                    if prev_hwnd and prev_hwnd != hwnd:
+                        prev_btn = self._held_btn_by_hwnd.pop(prev_hwnd, None)
+                        if prev_btn:
+                            up_f = 0x0010 if prev_btn == "right" else (0x0040 if prev_btn == "middle" else 0x0004)
+                            self._send_mouse_input(up_f)
+                        for old_vk in list(self._held_keys_by_hwnd.get(prev_hwnd, ())):
+                            self._send_key_input(old_vk, is_up=True)
                     self._focus_window(hwnd)
+                    if prev_hwnd and prev_hwnd != hwnd:
+                        for restore_vk in list(self._held_keys_by_hwnd.get(hwnd, ())):
+                            self._send_key_input(restore_vk, is_up=False)
+                    self._last_active_hwnd = hwnd
+                    self._last_action_at = now_mono
 
                 if ctype == "move_rel":
+                    if self._last_active_hwnd and hwnd != self._last_active_hwnd:
+                        return
                     dx = int(cmd.get("dx") or 0)
                     dy = int(cmd.get("dy") or 0)
                     if dx != 0 or dy != 0:
+                        self._last_action_at = now_mono
                         sent = self._send_mouse_input(0x0001, dx=dx, dy=dy)
                         if sent == 0 and not self._uipi_warned:
                             self._uipi_warned = True
                             print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                 elif ctype == "up":
                     btn = cmd.get("button", "left")
+                    self._held_btn_by_hwnd.pop(hwnd, None)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     # Never move/wiggle cursor on button release so Roblox GuiButton clicks are never cancelled as drags
                     elapsed = time.monotonic() - self._mouse_down_at
@@ -1069,6 +1097,7 @@ class PilotAgent:
                         time.sleep(0.003)
                         sent = self._send_mouse_input(down_flag | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
                         self._mouse_down_at = time.monotonic()
+                        self._held_btn_by_hwnd[hwnd] = btn
                         if sent == 0 and not self._uipi_warned:
                             self._uipi_warned = True
                             print(f"[Agent] WARNING: SendInput blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
@@ -1079,17 +1108,20 @@ class PilotAgent:
                     vk = self._resolve_vk(str(cmd.get("key", "")), str(cmd.get("code", "")))
                     if vk:
                         action = cmd.get("action", "press")
+                        held_set = self._held_keys_by_hwnd.setdefault(hwnd, set())
                         if action == "press":
                             self._send_key_input(vk, is_up=False)
                             time.sleep(0.012)
                             self._send_key_input(vk, is_up=True)
                         elif action == "down":
+                            held_set.add(vk)
                             sent = self._send_key_input(vk, is_up=False)
                             self._key_down_at[vk] = time.monotonic()
                             if sent == 0 and not self._uipi_warned:
                                 self._uipi_warned = True
                                 print(f"[Agent] WARNING: SendInput key blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                         elif action == "up":
+                            held_set.discard(vk)
                             elapsed = time.monotonic() - self._key_down_at.get(vk, 0.0)
                             if 0 <= elapsed < 0.016:
                                 time.sleep(0.016 - elapsed)
