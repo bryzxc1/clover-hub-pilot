@@ -98,11 +98,33 @@ const focusBackBtn = document.getElementById('focus-back-btn');
 const liveDialog = document.getElementById('live-dialog');
 const liveDialogTitle = document.getElementById('live-dialog-title');
 const modalControlBtn = document.getElementById('modal-control-btn');
+const modalPanelBtn = document.getElementById('modal-panel-btn');
 const modalFullscreenBtn = document.getElementById('modal-fullscreen-btn');
 const liveFrameImg = document.getElementById('live-frame-img');
 const livePlaceholder = document.getElementById('live-placeholder');
 const liveStatusText = document.getElementById('live-status-text');
 const liveClockMini = document.getElementById('live-clock-mini');
+const mobileControlPanel = document.getElementById('mobile-control-panel');
+const mcPanelClose = document.getElementById('mc-panel-close');
+const mcKeymapToggle = document.getElementById('mc-keymap-toggle');
+const mcEditBtn = document.getElementById('mc-edit-btn');
+const mcModeTouch = document.getElementById('mc-mode-touch');
+const mcModeCursor = document.getElementById('mc-mode-cursor');
+const mcVmouseToggle = document.getElementById('mc-vmouse-toggle');
+const mcKbBtn = document.getElementById('mc-kb-btn');
+const mcEditBar = document.getElementById('mc-edit-bar');
+const mcAddKeyBtn = document.getElementById('mc-add-key-btn');
+const mcResetKeysBtn = document.getElementById('mc-reset-keys-btn');
+const mcSaveKeysBtn = document.getElementById('mc-save-keys-btn');
+const mobileTouchOverlay = document.getElementById('mobile-touch-overlay');
+const vmouseWidget = document.getElementById('virtual-mouse-widget');
+const vmouseClose = document.getElementById('vmouse-close');
+const vmouseLeft = document.getElementById('vmouse-left');
+const vmouseRight = document.getElementById('vmouse-right');
+const vmouseScrollUp = document.getElementById('vmouse-scroll-up');
+const vmouseScrollDown = document.getElementById('vmouse-scroll-down');
+const vmouseDrag = document.getElementById('vmouse-drag');
+const mobileKbInput = document.getElementById('mobile-kb-input');
 
 function loadCardWidths() {
   try {
@@ -1111,6 +1133,29 @@ function renderDashboard(group) {
   updateControlButtonUi();
 }
 
+const IS_TOUCH_DEVICE = window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 0;
+
+const DEFAULT_KEYMAP = [
+  { id: 'joy', kind: 'joystick', label: 'WASD', x: 14, y: 74, size: 104 },
+  { id: 'space', kind: 'key', label: 'Space', code: 'Space', key: ' ', x: 84, y: 66, size: 62, cls: 'km-jump' },
+  { id: 'cam', kind: 'cam', label: 'Cam', x: 74, y: 50, size: 58, cls: 'km-cam' },
+  { id: 'e', kind: 'key', label: 'E', code: 'KeyE', key: 'e', x: 92, y: 48, size: 46 },
+  { id: 'shift', kind: 'toggle', label: 'Shift', code: 'ShiftLeft', key: 'Shift', x: 92, y: 82, size: 46 },
+  { id: 'd1', kind: 'key', label: '1', code: 'Digit1', key: '1', x: 54, y: 86, size: 42 },
+  { id: 'd2', kind: 'key', label: '2', code: 'Digit2', key: '2', x: 62, y: 86, size: 42 },
+  { id: 'd3', kind: 'key', label: '3', code: 'Digit3', key: '3', x: 70, y: 86, size: 42 },
+  { id: 'd4', kind: 'key', label: '4', code: 'Digit4', key: '4', x: 78, y: 86, size: 42 },
+  { id: 'esc', kind: 'key', label: 'Esc', code: 'Escape', key: 'Escape', x: 10, y: 12, size: 40 },
+];
+
+function loadKeymap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('clover_keymap_v1') || 'null');
+    if (Array.isArray(raw) && raw.length > 0) return raw;
+  } catch {}
+  return DEFAULT_KEYMAP.map((k) => ({ ...k }));
+}
+
 const controlState = {
   heldButton: null,
   pointerId: null,
@@ -1125,6 +1170,27 @@ const controlState = {
   flushing: false,
   ws: null,
   wsReconnectTimer: null,
+  panelOpen: false,
+  editingKeymap: false,
+  touchPadVisible: IS_TOUCH_DEVICE,
+  virtualMouseVisible: false,
+  touchMode: 'touch', // 'touch' | 'cursor'
+  keymap: loadKeymap(),
+  virtualX: 0.5,
+  virtualY: 0.5,
+  vPointerId: null,
+  vDownX: 0,
+  vDownY: 0,
+  vMoved: false,
+  joyPointerId: null,
+  joyKeys: new Set(),
+  camPointerId: null,
+  camLastX: 0,
+  camLastY: 0,
+  camMoved: false,
+  camAccDx: 0,
+  camAccDy: 0,
+  camLastSentAt: 0,
 };
 
 function closeControlWs() {
@@ -1145,10 +1211,24 @@ function openControlWs() {
   closeControlWs();
   if (!state.controlActive || !state.group?.allowControl || !state.modalInstanceId || !state.code) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${location.host}/ws/control?role=client&code=${encodeURIComponent(state.code)}&instanceId=${encodeURIComponent(state.modalInstanceId)}`;
+  const url = `${proto}//${location.host}/ws/control?role=client&code=${encodeURIComponent(state.code)}&instanceId=${encodeURIComponent(state.modalInstanceId)}&viewerId=${encodeURIComponent(state.viewerId)}`;
   try {
     const ws = new WebSocket(url);
     controlState.ws = ws;
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg?.type === 'busy') {
+          state.controlActive = false;
+          releaseAllHeldInputs();
+          closeControlWs();
+          updateControlButtonUi();
+          showToast(msg.error || 'Another client is currently controlling this PC.');
+        }
+      } catch {
+        // ignore
+      }
+    };
     ws.onclose = () => {
       if (controlState.ws === ws) controlState.ws = null;
       if (state.controlActive && liveDialog.open && state.group?.allowControl) {
@@ -1175,11 +1255,25 @@ async function flushInputQueue() {
       const batch = controlState.queue.splice(0, 20);
       if (!state.group?.allowControl || !state.modalInstanceId || !state.code) break;
       try {
-        await fetch('/api/client/input', {
+        const resp = await fetch('/api/client/input', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: state.code, instanceId: state.modalInstanceId, events: batch }),
+          body: JSON.stringify({
+            code: state.code,
+            instanceId: state.modalInstanceId,
+            viewerId: state.viewerId,
+            events: batch,
+          }),
         });
+        if (resp.status === 409) {
+          const data = await resp.json().catch(() => ({}));
+          controlState.queue.length = 0;
+          state.controlActive = false;
+          closeControlWs();
+          updateControlButtonUi();
+          showToast(data.error || 'Another client is currently controlling this PC.');
+          break;
+        }
       } catch {
         // ignore transient network blip
       }
@@ -1243,18 +1337,52 @@ function getNormalizedImageCoords(e, imgEl) {
   };
 }
 
+function setRemoteKey(code, key, isDown) {
+  if (isDown) {
+    if (controlState.heldKeys.has(code)) return;
+    controlState.heldKeys.set(code, key);
+    sendRemoteInput({ type: 'key', key, code, action: 'down' });
+  } else {
+    if (!controlState.heldKeys.has(code)) return;
+    controlState.heldKeys.delete(code);
+    sendRemoteInput({ type: 'key', key, code, action: 'up' });
+  }
+}
+
+function resetJoystickVisual() {
+  controlState.joyPointerId = null;
+  controlState.joyKeys.clear();
+  const knob = mobileTouchOverlay?.querySelector('.touch-joystick-knob');
+  if (knob) knob.style.transform = '';
+}
+
 function releaseAllHeldInputs() {
   if (controlState.heldButton) {
     sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: controlState.heldButton }, true);
     controlState.heldButton = null;
     controlState.pointerId = null;
   }
+  if (controlState.camPointerId !== null) {
+    if (controlState.camMoved) {
+      sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: 'right' }, true);
+    }
+    controlState.camPointerId = null;
+    controlState.camMoved = false;
+  }
+  controlState.vPointerId = null;
+  resetJoystickVisual();
+  mobileTouchOverlay?.querySelectorAll('.km-item').forEach((el) => {
+    el.classList.remove('is-active');
+    if (el.hasAttribute('aria-pressed')) el.setAttribute('aria-pressed', 'false');
+  });
   for (const [code, key] of controlState.heldKeys.entries()) {
     sendRemoteInput({ type: 'key', key, code, action: 'up' }, true);
   }
   controlState.heldKeys.clear();
   controlState.accDx = 0;
   controlState.accDy = 0;
+  controlState.camAccDx = 0;
+  controlState.camAccDy = 0;
 }
 
 function updateControlButtonUi() {
@@ -1265,9 +1393,32 @@ function updateControlButtonUi() {
     releaseAllHeldInputs();
     state.controlActive = false;
   }
+  if (!state.controlActive) {
+    controlState.panelOpen = false;
+    controlState.editingKeymap = false;
+  }
   modalControlBtn.setAttribute('aria-pressed', String(state.controlActive));
   modalControlBtn.classList.toggle('btn-primary', state.controlActive);
   modalControlBtn.textContent = state.controlActive ? 'Control: ON' : 'Control: OFF';
+
+  const active = allowed && state.controlActive;
+  modalPanelBtn?.classList.toggle('hidden', !active);
+  if (modalPanelBtn) {
+    modalPanelBtn.setAttribute('aria-pressed', String(controlState.panelOpen));
+    modalPanelBtn.classList.toggle('btn-primary', controlState.panelOpen);
+  }
+  mobileControlPanel?.classList.toggle('hidden', !(active && controlState.panelOpen));
+  mcEditBar?.classList.toggle('hidden', !(active && controlState.editingKeymap));
+  if (mcKeymapToggle) mcKeymapToggle.checked = controlState.touchPadVisible;
+  if (mcVmouseToggle) mcVmouseToggle.checked = controlState.virtualMouseVisible;
+  mcModeTouch?.classList.toggle('is-active', controlState.touchMode === 'touch');
+  mcModeCursor?.classList.toggle('is-active', controlState.touchMode === 'cursor');
+
+  const showOverlay = active && (controlState.touchPadVisible || controlState.editingKeymap);
+  mobileTouchOverlay?.classList.toggle('hidden', !showOverlay);
+  mobileTouchOverlay?.classList.toggle('is-editing', controlState.editingKeymap);
+  vmouseWidget?.classList.toggle('hidden', !(active && controlState.virtualMouseVisible && !controlState.editingKeymap));
+
   if (liveFrameImg) {
     liveFrameImg.draggable = false;
     liveFrameImg.style.cursor = state.controlActive ? 'crosshair' : '';
@@ -1310,8 +1461,25 @@ liveFrameImg?.addEventListener('pointerdown', (e) => {
   if (document.activeElement && document.activeElement !== document.body) {
     document.activeElement.blur?.();
   }
+  // Virtual Mouse (Cursor) trackpad mode for touchscreens
+  if (e.pointerType === 'touch' && controlState.touchMode === 'cursor') {
+    controlState.vPointerId = e.pointerId;
+    controlState.vDownX = e.clientX;
+    controlState.vDownY = e.clientY;
+    controlState.lastX = e.clientX;
+    controlState.lastY = e.clientY;
+    controlState.vMoved = false;
+    try {
+      liveFrameImg.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    return;
+  }
   const coords = getNormalizedImageCoords(e, liveFrameImg);
   if (!coords) return;
+  controlState.virtualX = coords.x;
+  controlState.virtualY = coords.y;
   const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
   controlState.heldButton = button;
   controlState.pointerId = e.pointerId;
@@ -1330,6 +1498,26 @@ liveFrameImg?.addEventListener('pointerdown', (e) => {
 liveFrameImg?.addEventListener('pointermove', (e) => {
   if (!state.controlActive) return;
   const now = performance.now();
+  if (controlState.vPointerId === e.pointerId) {
+    e.preventDefault();
+    const dx = e.clientX - controlState.lastX;
+    const dy = e.clientY - controlState.lastY;
+    controlState.lastX = e.clientX;
+    controlState.lastY = e.clientY;
+    if (!controlState.vMoved && Math.hypot(e.clientX - controlState.vDownX, e.clientY - controlState.vDownY) > 5) {
+      controlState.vMoved = true;
+    }
+    if (!controlState.vMoved) return;
+    const rect = liveFrameImg.getBoundingClientRect();
+    const scaleX = 1.35 / Math.max(1, rect.width);
+    const scaleY = 1.35 / Math.max(1, rect.height);
+    controlState.virtualX = Math.max(0, Math.min(1, controlState.virtualX + dx * scaleX));
+    controlState.virtualY = Math.max(0, Math.min(1, controlState.virtualY + dy * scaleY));
+    if (now - controlState.lastMoveSentAt < 16) return;
+    controlState.lastMoveSentAt = now;
+    sendRemoteInput({ type: 'move', x: controlState.virtualX, y: controlState.virtualY, button: 'left' });
+    return;
+  }
   if (!controlState.heldButton) {
     // 60Hz real-time cursor tracking over WebSocket (agent auto-drops stale moves -> 0 queue lag)
     const wsOpen = controlState.ws && controlState.ws.readyState === WebSocket.OPEN;
@@ -1371,6 +1559,20 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
 });
 
 function handlePointerRelease(e) {
+  if (controlState.vPointerId === e.pointerId) {
+    const tapped = !controlState.vMoved;
+    controlState.vPointerId = null;
+    controlState.vMoved = false;
+    try {
+      if (liveFrameImg?.hasPointerCapture?.(e.pointerId)) liveFrameImg.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (tapped) {
+      sendRemoteInput({ type: 'click', x: controlState.virtualX, y: controlState.virtualY, button: 'left' });
+    }
+    return;
+  }
   if (!controlState.heldButton) return;
   const button = controlState.heldButton;
   const pid = controlState.pointerId;
@@ -1461,6 +1663,396 @@ document.addEventListener(
 
 window.addEventListener('blur', () => {
   if (state.controlActive) releaseAllHeldInputs();
+});
+
+// Organized Mobile Controls Panel, Customizable Key Mapping, Virtual Mouse & Soft Keyboard
+modalPanelBtn?.addEventListener('click', () => {
+  modalPanelBtn.blur();
+  controlState.panelOpen = !controlState.panelOpen;
+  updateControlButtonUi();
+});
+mcPanelClose?.addEventListener('click', () => {
+  controlState.panelOpen = false;
+  updateControlButtonUi();
+});
+mcKeymapToggle?.addEventListener('change', () => {
+  controlState.touchPadVisible = mcKeymapToggle.checked;
+  if (!controlState.touchPadVisible) releaseAllHeldInputs();
+  updateControlButtonUi();
+});
+mcVmouseToggle?.addEventListener('change', () => {
+  controlState.virtualMouseVisible = mcVmouseToggle.checked;
+  updateControlButtonUi();
+});
+vmouseClose?.addEventListener('click', () => {
+  controlState.virtualMouseVisible = false;
+  updateControlButtonUi();
+});
+mcModeTouch?.addEventListener('click', () => {
+  controlState.touchMode = 'touch';
+  updateControlButtonUi();
+});
+mcModeCursor?.addEventListener('click', () => {
+  controlState.touchMode = 'cursor';
+  updateControlButtonUi();
+});
+mcEditBtn?.addEventListener('click', () => {
+  controlState.panelOpen = false;
+  controlState.touchPadVisible = true;
+  controlState.editingKeymap = true;
+  releaseAllHeldInputs();
+  updateControlButtonUi();
+  showToast('Drag keys to reposition. Tap + Add Key or Save when done.');
+});
+mcSaveKeysBtn?.addEventListener('click', () => {
+  localStorage.setItem('clover_keymap_v1', JSON.stringify(controlState.keymap));
+  controlState.editingKeymap = false;
+  updateControlButtonUi();
+  showToast('Key mapping saved.');
+});
+mcResetKeysBtn?.addEventListener('click', () => {
+  controlState.keymap = DEFAULT_KEYMAP.map((k) => ({ ...k }));
+  localStorage.removeItem('clover_keymap_v1');
+  renderKeymapOverlay();
+  showToast('Key mapping reset to default.');
+});
+
+function resolveCustomKeySpec(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const upper = s.toUpperCase();
+  const specials = {
+    SPACE: { label: 'Space', code: 'Space', key: ' ', size: 58 },
+    ENTER: { label: 'Enter', code: 'Enter', key: 'Enter', size: 52 },
+    SHIFT: { label: 'Shift', code: 'ShiftLeft', key: 'Shift', size: 48, kind: 'toggle' },
+    CTRL: { label: 'Ctrl', code: 'ControlLeft', key: 'Control', size: 46 },
+    ALT: { label: 'Alt', code: 'AltLeft', key: 'Alt', size: 44 },
+    TAB: { label: 'Tab', code: 'Tab', key: 'Tab', size: 46 },
+    ESC: { label: 'Esc', code: 'Escape', key: 'Escape', size: 42 },
+  };
+  if (specials[upper]) return { kind: 'key', ...specials[upper] };
+  if (/^[A-Z]$/.test(upper)) return { kind: 'key', label: upper, code: `Key${upper}`, key: upper.toLowerCase(), size: 46 };
+  if (/^[0-9]$/.test(upper)) return { kind: 'key', label: upper, code: `Digit${upper}`, key: upper, size: 44 };
+  if (/^F([1-9]|1[0-2])$/.test(upper)) return { kind: 'key', label: upper, code: upper, key: upper, size: 44 };
+  return { kind: 'key', label: s.slice(0, 4), code: '', key: s[0], size: 46 };
+}
+
+mcAddKeyBtn?.addEventListener('click', () => {
+  const raw = window.prompt('Enter key to add (e.g. C, F, Q, R, 5, Ctrl, Tab, Enter):');
+  const spec = resolveCustomKeySpec(raw);
+  if (!spec) return;
+  controlState.keymap.push({ id: `k_${Date.now()}`, ...spec, x: 50, y: 50 });
+  renderKeymapOverlay();
+});
+
+const SHIFTED_CHARS = new Set('~!@#$%^&*()_+{}|:"<>?');
+function sendMobileChar(ch) {
+  const needsShift = (ch >= 'A' && ch <= 'Z') || SHIFTED_CHARS.has(ch);
+  if (needsShift) sendRemoteInput({ type: 'key', key: 'Shift', code: 'ShiftLeft', action: 'down' });
+  sendRemoteInput({ type: 'key', key: ch, code: '', action: 'press' });
+  if (needsShift) sendRemoteInput({ type: 'key', key: 'Shift', code: 'ShiftLeft', action: 'up' });
+}
+
+mcKbBtn?.addEventListener('click', () => {
+  if (!state.controlActive || !mobileKbInput) return;
+  controlState.panelOpen = false;
+  updateControlButtonUi();
+  mobileKbInput.value = '';
+  mobileKbInput.focus({ preventScroll: true });
+});
+
+mobileKbInput?.addEventListener('input', () => {
+  if (!state.controlActive) {
+    mobileKbInput.value = '';
+    return;
+  }
+  const text = mobileKbInput.value;
+  mobileKbInput.value = '';
+  for (const ch of text) sendMobileChar(ch);
+});
+
+mobileKbInput?.addEventListener('keydown', (e) => {
+  if (!state.controlActive) return;
+  if (e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    sendRemoteInput({ type: 'key', key: e.key, code: e.key, action: 'press' });
+  }
+});
+
+function attachEditDrag(el, item) {
+  let pid = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (!controlState.editingKeymap) return;
+    if (e.target.closest('.km-del')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pid = e.pointerId;
+    try { el.setPointerCapture(pid); } catch {}
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!controlState.editingKeymap || pid !== e.pointerId || !mobileTouchOverlay) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = mobileTouchOverlay.getBoundingClientRect();
+    item.x = Math.max(5, Math.min(95, ((e.clientX - r.left) / Math.max(1, r.width)) * 100));
+    item.y = Math.max(8, Math.min(94, ((e.clientY - r.top) / Math.max(1, r.height)) * 100));
+    el.style.left = `${item.x.toFixed(1)}%`;
+    el.style.top = `${item.y.toFixed(1)}%`;
+  });
+  const end = (e) => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
+
+function renderKeymapOverlay() {
+  if (!mobileTouchOverlay) return;
+  mobileTouchOverlay.replaceChildren();
+  const keyNames = { KeyW: 'w', KeyS: 's', KeyA: 'a', KeyD: 'd' };
+
+  for (const item of controlState.keymap) {
+    const el = document.createElement(item.kind === 'joystick' || item.kind === 'cam' ? 'div' : 'button');
+    if (el.tagName === 'BUTTON') el.type = 'button';
+    el.className = `km-item${item.kind === 'joystick' ? ' km-joy' : ''}${item.cls ? ` ${item.cls}` : ''}`;
+    el.style.left = `${item.x}%`;
+    el.style.top = `${item.y}%`;
+    if (item.kind !== 'joystick') {
+      el.style.width = `${item.size || 46}px`;
+      el.style.height = `${item.size || 46}px`;
+      el.textContent = item.label;
+    } else {
+      el.innerHTML =
+        '<span class="touch-joy-hint touch-joy-n">W</span><span class="touch-joy-hint touch-joy-s">S</span>' +
+        '<span class="touch-joy-hint touch-joy-w">A</span><span class="touch-joy-hint touch-joy-e">D</span>' +
+        '<div class="touch-joystick-knob"></div>';
+    }
+
+    if (item.kind !== 'joystick') {
+      const del = document.createElement('span');
+      del.className = 'km-del';
+      del.textContent = '×';
+      del.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        controlState.keymap = controlState.keymap.filter((k) => k.id !== item.id);
+        renderKeymapOverlay();
+      });
+      el.append(del);
+    }
+
+    attachEditDrag(el, item);
+
+    if (item.kind === 'joystick') {
+      const knob = el.querySelector('.touch-joystick-knob');
+      const updateJoy = (e) => {
+        const rect = el.getBoundingClientRect();
+        const maxR = rect.width * 0.34;
+        let dx = e.clientX - (rect.left + rect.width / 2);
+        let dy = e.clientY - (rect.top + rect.height / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+        if (knob) knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+        const dead = 12;
+        const next = new Set();
+        if (dy < -dead) next.add('KeyW');
+        if (dy > dead) next.add('KeyS');
+        if (dx < -dead) next.add('KeyA');
+        if (dx > dead) next.add('KeyD');
+        for (const code of ['KeyW', 'KeyS', 'KeyA', 'KeyD']) {
+          const want = next.has(code);
+          const had = controlState.joyKeys.has(code);
+          if (want && !had) { controlState.joyKeys.add(code); setRemoteKey(code, keyNames[code], true); }
+          else if (!want && had) { controlState.joyKeys.delete(code); setRemoteKey(code, keyNames[code], false); }
+        }
+      };
+      const releaseJoy = (e) => {
+        if (controlState.joyPointerId !== e.pointerId) return;
+        try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
+        for (const code of [...controlState.joyKeys]) setRemoteKey(code, keyNames[code], false);
+        resetJoystickVisual();
+      };
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        controlState.joyPointerId = e.pointerId;
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        updateJoy(e);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (controlState.joyPointerId !== e.pointerId) return;
+        e.preventDefault(); e.stopPropagation();
+        updateJoy(e);
+      });
+      el.addEventListener('pointerup', releaseJoy);
+      el.addEventListener('pointercancel', releaseJoy);
+    } else if (item.kind === 'cam') {
+      const releaseCam = (e) => {
+        if (controlState.camPointerId !== e.pointerId) return;
+        const wasDrag = controlState.camMoved;
+        controlState.camPointerId = null;
+        controlState.camMoved = false;
+        el.classList.remove('is-active');
+        try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
+        if (wasDrag) {
+          if (controlState.camAccDx || controlState.camAccDy) {
+            sendRemoteInput({ type: 'move_rel', dx: Math.round(controlState.camAccDx * 2.2), dy: Math.round(controlState.camAccDy * 2.2) });
+          }
+          sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: 'right' });
+        } else {
+          sendRemoteInput({ type: 'click', x: controlState.virtualX, y: controlState.virtualY, button: 'right' });
+        }
+        controlState.camAccDx = 0; controlState.camAccDy = 0;
+      };
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        controlState.camPointerId = e.pointerId;
+        controlState.camLastX = e.clientX; controlState.camLastY = e.clientY;
+        controlState.camMoved = false; controlState.camAccDx = 0; controlState.camAccDy = 0;
+        el.classList.add('is-active');
+        try { el.setPointerCapture(e.pointerId); } catch {}
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (controlState.camPointerId !== e.pointerId) return;
+        e.preventDefault(); e.stopPropagation();
+        controlState.camAccDx += e.clientX - controlState.camLastX;
+        controlState.camAccDy += e.clientY - controlState.camLastY;
+        controlState.camLastX = e.clientX; controlState.camLastY = e.clientY;
+        if (!controlState.camMoved && Math.hypot(controlState.camAccDx, controlState.camAccDy) > 4) {
+          controlState.camMoved = true;
+          sendRemoteInput({ type: 'down', x: 0.5, y: 0.5, button: 'right' });
+        }
+        const now = performance.now();
+        if (!controlState.camMoved || now - controlState.camLastSentAt < 12) return;
+        controlState.camLastSentAt = now;
+        const dx = Math.round(controlState.camAccDx * 2.2);
+        const dy = Math.round(controlState.camAccDy * 2.2);
+        controlState.camAccDx = 0; controlState.camAccDy = 0;
+        if (dx || dy) sendRemoteInput({ type: 'move_rel', dx, dy });
+      });
+      el.addEventListener('pointerup', releaseCam);
+      el.addEventListener('pointercancel', releaseCam);
+    } else if (item.kind === 'toggle') {
+      el.setAttribute('aria-pressed', 'false');
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        const next = el.getAttribute('aria-pressed') !== 'true';
+        el.setAttribute('aria-pressed', String(next));
+        setRemoteKey(item.code || item.key, item.key, next);
+      });
+    } else {
+      let activePid = null;
+      const rel = (e) => {
+        if (activePid !== e.pointerId) return;
+        activePid = null;
+        el.classList.remove('is-active');
+        try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
+        setRemoteKey(item.code || item.key, item.key, false);
+      };
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        activePid = e.pointerId;
+        el.classList.add('is-active');
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        setRemoteKey(item.code || item.key, item.key, true);
+      });
+      el.addEventListener('pointerup', rel);
+      el.addEventListener('pointercancel', rel);
+    }
+    mobileTouchOverlay.append(el);
+  }
+}
+
+renderKeymapOverlay();
+
+// Draggable Virtual Mouse Widget (Reference Image 1)
+function getVmouseTipCoords() {
+  if (!vmouseWidget || !liveFrameImg) return { x: controlState.virtualX, y: controlState.virtualY };
+  const wr = vmouseWidget.getBoundingClientRect();
+  return getNormalizedImageCoords({ clientX: wr.left - 4, clientY: wr.top - 4 }, liveFrameImg) || { x: 0.5, y: 0.5 };
+}
+
+if (vmouseDrag && vmouseWidget) {
+  let dragPid = null;
+  let offX = 0;
+  let offY = 0;
+  let lastSent = 0;
+  vmouseDrag.addEventListener('pointerdown', (e) => {
+    if (!state.controlActive) return;
+    e.preventDefault(); e.stopPropagation();
+    const wr = vmouseWidget.getBoundingClientRect();
+    dragPid = e.pointerId;
+    offX = e.clientX - wr.left;
+    offY = e.clientY - wr.top;
+    try { vmouseDrag.setPointerCapture(dragPid); } catch {}
+  });
+  vmouseDrag.addEventListener('pointermove', (e) => {
+    if (dragPid !== e.pointerId) return;
+    e.preventDefault(); e.stopPropagation();
+    const stage = vmouseWidget.parentElement.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(stage.width - vmouseWidget.offsetWidth, e.clientX - stage.left - offX));
+    const ny = Math.max(0, Math.min(stage.height - vmouseWidget.offsetHeight, e.clientY - stage.top - offY));
+    vmouseWidget.style.left = `${nx}px`;
+    vmouseWidget.style.top = `${ny}px`;
+    const now = performance.now();
+    if (now - lastSent < 16) return;
+    lastSent = now;
+    const c = getVmouseTipCoords();
+    controlState.virtualX = c.x; controlState.virtualY = c.y;
+    sendRemoteInput({ type: 'move', x: c.x, y: c.y, button: 'left' });
+  });
+  const endDrag = (e) => {
+    if (dragPid !== e.pointerId) return;
+    dragPid = null;
+    try { if (vmouseDrag.hasPointerCapture?.(e.pointerId)) vmouseDrag.releasePointerCapture(e.pointerId); } catch {}
+  };
+  vmouseDrag.addEventListener('pointerup', endDrag);
+  vmouseDrag.addEventListener('pointercancel', endDrag);
+}
+
+function bindVmouseButton(btn, button) {
+  if (!btn) return;
+  let pid = null;
+  const rel = (e) => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    btn.classList.remove('is-active');
+    try { if (btn.hasPointerCapture?.(e.pointerId)) btn.releasePointerCapture(e.pointerId); } catch {}
+    const c = getVmouseTipCoords();
+    sendRemoteInput({ type: 'up', x: c.x, y: c.y, button });
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    if (!state.controlActive) return;
+    e.preventDefault(); e.stopPropagation();
+    pid = e.pointerId;
+    btn.classList.add('is-active');
+    try { btn.setPointerCapture(pid); } catch {}
+    const c = getVmouseTipCoords();
+    controlState.virtualX = c.x; controlState.virtualY = c.y;
+    sendRemoteInput({ type: 'down', x: c.x, y: c.y, button });
+  });
+  btn.addEventListener('pointerup', rel);
+  btn.addEventListener('pointercancel', rel);
+}
+bindVmouseButton(vmouseLeft, 'left');
+bindVmouseButton(vmouseRight, 'right');
+
+vmouseScrollUp?.addEventListener('pointerdown', (e) => {
+  if (!state.controlActive) return;
+  e.preventDefault(); e.stopPropagation();
+  const c = getVmouseTipCoords();
+  sendRemoteInput({ type: 'wheel', x: c.x, y: c.y, deltaY: -120 });
+});
+vmouseScrollDown?.addEventListener('pointerdown', (e) => {
+  if (!state.controlActive) return;
+  e.preventDefault(); e.stopPropagation();
+  const c = getVmouseTipCoords();
+  sendRemoteInput({ type: 'wheel', x: c.x, y: c.y, deltaY: 120 });
 });
 
 function disconnectSession() {

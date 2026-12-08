@@ -522,6 +522,9 @@
         <button type="button" id="modal-control-btn" class="btn btn-sm hidden" aria-pressed="false" title="Toggle remote mouse & keyboard control">
           <span>Control: OFF</span>
         </button>
+        <button type="button" id="modal-panel-btn" class="btn btn-sm hidden" aria-pressed="false" title="Open mobile controls panel (Key Mapping, Virtual Mouse, Keyboard)">
+          <span>Controls</span>
+        </button>
         <label class="control-group" for="modal-quality-select">
           <span>Quality</span>
           <select id="modal-quality-select" class="select-pill" aria-label="Live modal stream quality">
@@ -562,7 +565,70 @@
           <strong>Starting live stream…</strong>
           <span>Connecting to pilot capture agent.</span>
         </div>
+        <!-- Organized Mobile Control Panel (Drawer) -->
+        <aside id="mobile-control-panel" class="mc-panel hidden" aria-label="Remote control settings">
+          <div class="mc-panel-head">
+            <strong>Controls</strong>
+            <button type="button" id="mc-panel-close" class="mc-icon-close" aria-label="Close panel">&times;</button>
+          </div>
+          <label class="mc-row">
+            <span>Key Mapping</span>
+            <input type="checkbox" id="mc-keymap-toggle" class="mc-switch">
+          </label>
+          <button type="button" id="mc-edit-btn" class="mc-row mc-row-btn">
+            <span>Edit Controls</span>
+            <span aria-hidden="true">&rsaquo;</span>
+          </button>
+          <div class="mc-seg" role="group" aria-label="Touch mode">
+            <button type="button" id="mc-mode-touch" class="mc-seg-btn is-active">Touch</button>
+            <button type="button" id="mc-mode-cursor" class="mc-seg-btn">Cursor</button>
+          </div>
+          <label class="mc-row">
+            <span>Virtual Mouse</span>
+            <input type="checkbox" id="mc-vmouse-toggle" class="mc-switch">
+          </label>
+          <button type="button" id="mc-kb-btn" class="mc-row mc-row-btn">
+            <span>Keyboard</span>
+            <span aria-hidden="true">&#9000;</span>
+          </button>
+        </aside>
+
+        <!-- Edit Keymap Floating Toolbar -->
+        <div id="mc-edit-bar" class="mc-edit-bar hidden" role="toolbar" aria-label="Edit key mapping">
+          <button type="button" id="mc-add-key-btn" class="btn btn-sm">+ Add Key</button>
+          <button type="button" id="mc-reset-keys-btn" class="btn btn-sm">Reset</button>
+          <button type="button" id="mc-save-keys-btn" class="btn btn-sm btn-primary">Save</button>
+        </div>
+
+        <!-- Customizable Key Mapping Overlay -->
+        <div id="mobile-touch-overlay" class="mobile-touch-overlay hidden" aria-label="Mobile key mapping"></div>
+
+        <!-- Draggable Virtual Mouse Widget (L / R / Scroll / Move) -->
+        <div id="virtual-mouse-widget" class="vmouse hidden" aria-label="Virtual mouse">
+          <span class="vmouse-tip" aria-hidden="true">&#10148;</span>
+          <button type="button" id="vmouse-close" class="vmouse-close" aria-label="Hide virtual mouse">&times;</button>
+          <div class="vmouse-top">
+            <button type="button" id="vmouse-left" class="vmouse-btn vmouse-l" aria-label="Left click">L</button>
+            <div class="vmouse-wheel">
+              <button type="button" id="vmouse-scroll-up" class="vmouse-wbtn" aria-label="Scroll up">&#9652;</button>
+              <button type="button" id="vmouse-scroll-down" class="vmouse-wbtn" aria-label="Scroll down">&#9662;</button>
+            </div>
+            <button type="button" id="vmouse-right" class="vmouse-btn vmouse-r" aria-label="Right click">R</button>
+          </div>
+          <div id="vmouse-drag" class="vmouse-body" aria-label="Drag to move cursor">Move</div>
+        </div>
       </div>
+      <input
+        id="mobile-kb-input"
+        class="mobile-kb-input"
+        type="text"
+        inputmode="text"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        aria-label="Mobile remote keyboard input"
+      >
       <div class="row-between">
         <span id="live-status-text" class="frame-meta">Live view active · pauses automatically when tab is hidden</span>
         <span id="live-clock-mini" class="code-chip">00:00:00</span>

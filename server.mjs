@@ -256,6 +256,21 @@ export function createPilotServer(options = {}) {
   const agentPollWaiters = new Map(); // machineId -> Set<{ res, timer }>
   const agentWsSockets = new Map(); // machineId -> net.Socket (zero-latency full-duplex WS)
   const clientWsSockets = new Set(); // Set<net.Socket>
+  // ponytail: per-PC exclusive control lease (12s idle TTL) prevents two clients on the same Windows PC from fighting over 1 cursor/foreground window.
+  const CONTROL_LEASE_MS = 12_000;
+  const machineControlLeases = new Map(); // machineId -> { ownerKey: string, expiresAt: number }
+
+  function acquireControlLease(machineId, ownerKey, now = Date.now()) {
+    const cur = machineControlLeases.get(machineId);
+    if (cur && cur.expiresAt > now && cur.ownerKey !== ownerKey) return false;
+    machineControlLeases.set(machineId, { ownerKey, expiresAt: now + CONTROL_LEASE_MS });
+    return true;
+  }
+
+  function releaseControlLease(machineId, ownerKey) {
+    const cur = machineControlLeases.get(machineId);
+    if (cur && cur.ownerKey === ownerKey) machineControlLeases.delete(machineId);
+  }
 
   function wsEncodeFrame(opcode, payloadBuf) {
     const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(String(payloadBuf || ''), 'utf8');
@@ -1282,6 +1297,12 @@ export function createPilotServer(options = {}) {
 
         const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 30) : [body];
         const targetMachineId = inst.machine_id || 'PC-1';
+        const ownerKey = String(body.viewerId || `${code}:${instanceId}`).trim();
+        if (!acquireControlLease(targetMachineId, ownerKey)) {
+          return sendJson(res, 409, {
+            error: 'Another client is currently controlling this PC. Please wait a few seconds.',
+          });
+        }
         req.socket?.setNoDelay?.(true);
 
         for (const ev of rawEvents) {
@@ -2123,6 +2144,7 @@ export function createPilotServer(options = {}) {
       // Client WebSocket control channel
       const code = String(u.searchParams.get('code') || '').trim().toUpperCase();
       const instanceId = String(u.searchParams.get('instanceId') || '').trim();
+      const ownerKey = String(u.searchParams.get('viewerId') || `${code}:${instanceId}`).trim();
       const group = getGroupByCode(code);
       if (!group || !group.allow_control || effectiveStatus(group) === 'COMPLETED') {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -2143,10 +2165,20 @@ export function createPilotServer(options = {}) {
       socket.write(
         `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
       );
+      let cachedMachineId = inst.machine_id || 'PC-1';
+      if (!acquireControlLease(cachedMachineId, ownerKey)) {
+        wsSendJson(socket, {
+          type: 'busy',
+          error: 'Another client is currently controlling this PC. Please wait a few seconds.',
+        });
+        try {
+          socket.end(wsEncodeFrame(0x8, Buffer.alloc(0)));
+        } catch {}
+        return;
+      }
       clientWsSockets.add(socket);
       let lastAuthCheckAt = Date.now();
       let cachedHwnd = inst.hwnd;
-      let cachedMachineId = inst.machine_id || 'PC-1';
       let cachedAllowed = true;
 
       const pingTimer = setInterval(() => {
@@ -2179,6 +2211,14 @@ export function createPilotServer(options = {}) {
             socket.destroy();
             return;
           }
+          if (!acquireControlLease(cachedMachineId, ownerKey, now)) {
+            wsSendJson(socket, {
+              type: 'busy',
+              error: 'Another client is currently controlling this PC. Please wait a few seconds.',
+            });
+            socket.destroy();
+            return;
+          }
           try {
             const ev = JSON.parse(text);
             const cmd = {
@@ -2203,6 +2243,7 @@ export function createPilotServer(options = {}) {
         },
         () => {
           clearInterval(pingTimer);
+          releaseControlLease(cachedMachineId, ownerKey);
           clientWsSockets.delete(socket);
         }
       );

@@ -718,6 +718,15 @@ test('Remote Control: blocked by default, allowed only for assigned instance whe
     assert.equal(relayed.hwnd, 111);
     assert.equal(relayed.type, 'down');
     assert.equal(relayed.x, 0.25);
+
+    // Concurrent second viewer on same PC-1 must be blocked (409) while first viewer holds lease
+    const busyRes = await fetch(`${baseUrl}/api/client/input`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: grp.code, instanceId: 'PC-1:win-1', viewerId: 'viewer-B', type: 'click', x: 0.5, y: 0.5 }),
+    });
+    assert.equal(busyRes.status, 409);
+
     agentWs.close();
     clientWs.close();
   } finally {
