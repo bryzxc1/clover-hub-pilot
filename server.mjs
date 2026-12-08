@@ -136,6 +136,9 @@ export function createPilotServer(options = {}) {
       ends_at INTEGER,
       privacy_mode INTEGER NOT NULL DEFAULT 0,
       allow_control INTEGER NOT NULL DEFAULT 0,
+      control_expires_at INTEGER,
+      control_request_at INTEGER,
+      control_request_note TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
 
@@ -185,12 +188,35 @@ export function createPilotServer(options = {}) {
       url TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS services (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      image_url TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      side_note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      sender TEXT NOT NULL,
+      body TEXT NOT NULL,
+      read_by_admin INTEGER NOT NULL DEFAULT 0,
+      read_by_client INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_group_created ON chat_messages(group_id, created_at);
   `);
 
   // Non-destructive migration for existing local SQLite databases
   for (const alter of [
     'ALTER TABLE groups ADD COLUMN ends_at INTEGER',
     'ALTER TABLE groups ADD COLUMN allow_control INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE groups ADD COLUMN control_expires_at INTEGER',
+    'ALTER TABLE groups ADD COLUMN control_request_at INTEGER',
+    "ALTER TABLE groups ADD COLUMN control_request_note TEXT NOT NULL DEFAULT ''",
     'ALTER TABLE instances ADD COLUMN agent_id TEXT',
     "ALTER TABLE instances ADD COLUMN machine_id TEXT NOT NULL DEFAULT 'PC-1'",
     'ALTER TABLE instances ADD COLUMN account_key TEXT',
@@ -256,6 +282,62 @@ export function createPilotServer(options = {}) {
   const agentPollWaiters = new Map(); // machineId -> Set<{ res, timer }>
   const agentWsSockets = new Map(); // machineId -> net.Socket (zero-latency full-duplex WS)
   const clientWsSockets = new Set(); // Set<net.Socket>
+  const clientWsByGroup = new Map(); // groupId -> Set<net.Socket>
+  const controlExpiryTimers = new Map(); // groupId -> Timeout
+  let isClosed = false;
+
+  function hasActiveControl(group, nowMs = Date.now()) {
+    if (!group || !group.allow_control) return false;
+    if (group.control_expires_at && nowMs >= Number(group.control_expires_at)) return false;
+    return true;
+  }
+
+  function closeControlWsForGroup(groupId) {
+    const set = clientWsByGroup.get(groupId);
+    if (!set) return;
+    for (const s of set) {
+      try {
+        s.destroy();
+      } catch {}
+    }
+    clientWsByGroup.delete(groupId);
+  }
+
+  function clearControlExpiryTimer(groupId) {
+    const t = controlExpiryTimers.get(groupId);
+    if (t) {
+      clearTimeout(t);
+      controlExpiryTimers.delete(groupId);
+    }
+  }
+
+  function revokeControlForGroup(groupId, reason = 'expired') {
+    clearControlExpiryTimer(groupId);
+    const existing = getGroupById(groupId);
+    if (!existing) return;
+    db.prepare('UPDATE groups SET allow_control = 0, control_expires_at = NULL WHERE id = ?').run(groupId);
+    closeControlWsForGroup(groupId);
+    if (reason === 'expired') {
+      for (const v of viewers.values()) {
+        if (v.groupId === groupId && v.res) {
+          sendSse(v.res, 'control_expired', { groupId });
+        }
+      }
+    }
+    broadcastGroupUpdate(groupId);
+  }
+
+  function scheduleControlExpiry(groupId, expiresAt) {
+    clearControlExpiryTimer(groupId);
+    if (!expiresAt) return;
+    const delay = Math.max(0, Number(expiresAt) - Date.now());
+    const timer = setTimeout(() => {
+      controlExpiryTimers.delete(groupId);
+      revokeControlForGroup(groupId, 'expired');
+    }, delay);
+    timer.unref();
+    controlExpiryTimers.set(groupId, timer);
+  }
 
   function wsEncodeFrame(opcode, payloadBuf) {
     const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(String(payloadBuf || ''), 'utf8');
@@ -458,10 +540,104 @@ export function createPilotServer(options = {}) {
          ORDER BY p.created_at DESC`
       )
       .all();
+    const services = db
+      .prepare(
+        `SELECT id, title, image_url AS imageUrl, description, side_note AS sideNote, created_at AS createdAt
+         FROM services
+         ORDER BY created_at DESC`
+      )
+      .all();
     const contacts = db
       .prepare('SELECT id, platform, label, url, created_at AS createdAt FROM contact_links ORDER BY created_at ASC')
       .all();
-    return { categories, products, contacts };
+    return { categories, products, services, contacts };
+  }
+
+  function listChatMessages(groupId, limit = 200) {
+    const rows = db
+      .prepare(
+        `SELECT id, group_id AS groupId, sender, body, read_by_admin AS readByAdmin,
+                read_by_client AS readByClient, created_at AS createdAt
+         FROM chat_messages
+         WHERE group_id = ?
+         ORDER BY created_at DESC
+         LIMIT ?`
+      )
+      .all(groupId, limit);
+    return rows.reverse().map((r) => ({
+      ...r,
+      readByAdmin: Boolean(r.readByAdmin),
+      readByClient: Boolean(r.readByClient),
+    }));
+  }
+
+  function buildAdminChatThreads(nowMs = Date.now()) {
+    const viewerCounts = new Map();
+    for (const v of viewers.values()) {
+      viewerCounts.set(v.groupId, (viewerCounts.get(v.groupId) || 0) + 1);
+    }
+    const groups = listAllGroups();
+    const lastMsgStmt = db.prepare(
+      `SELECT id, sender, body, created_at AS createdAt
+       FROM chat_messages
+       WHERE group_id = ?
+       ORDER BY created_at DESC
+       LIMIT 1`
+    );
+    const unreadStmt = db.prepare(
+      "SELECT COUNT(*) AS cnt FROM chat_messages WHERE group_id = ? AND sender = 'client' AND read_by_admin = 0"
+    );
+    const threads = groups.map((g) => {
+      const last = lastMsgStmt.get(g.id);
+      const unreadRow = unreadStmt.get(g.id);
+      const activeControl = hasActiveControl(g, nowMs);
+      return {
+        groupId: g.id,
+        code: g.code,
+        clientName: g.client_name,
+        status: effectiveStatus(g, nowMs),
+        online: (viewerCounts.get(g.id) || 0) > 0,
+        viewersOnline: viewerCounts.get(g.id) || 0,
+        unreadCount: Number(unreadRow?.cnt || 0),
+        lastMessage: last?.body || '',
+        lastSender: last?.sender || null,
+        lastMessageAt: last?.createdAt || null,
+        allowControl: activeControl,
+        controlExpiresAt: activeControl ? (g.control_expires_at || null) : null,
+        controlRequestAt: g.control_request_at || null,
+        createdAt: g.created_at,
+      };
+    });
+    threads.sort((a, b) => {
+      const ta = a.lastMessageAt || a.controlRequestAt || 0;
+      const tb = b.lastMessageAt || b.controlRequestAt || 0;
+      if (tb !== ta) return tb - ta;
+      return b.createdAt - a.createdAt;
+    });
+    return threads;
+  }
+
+  function broadcastChatMessage(groupId, message) {
+    for (const v of viewers.values()) {
+      if (v.groupId === groupId && v.res) {
+        sendSse(v.res, 'chat_message', message);
+      }
+    }
+    for (const res of adminStreams) {
+      sendSse(res, 'chat_message', message);
+    }
+  }
+
+  function broadcastChatRead(groupId, reader) {
+    const payload = { groupId, reader };
+    for (const v of viewers.values()) {
+      if (v.groupId === groupId && v.res) {
+        sendSse(v.res, 'chat_read', payload);
+      }
+    }
+    for (const res of adminStreams) {
+      sendSse(res, 'chat_read', payload);
+    }
   }
 
   function listAllGroups() {
@@ -472,7 +648,10 @@ export function createPilotServer(options = {}) {
     const status = effectiveStatus(group, nowMs);
     const remainingSec = computeRemainingSec(group, nowMs);
     const groupMasked = Boolean(group.privacy_mode);
-    const allowControl = Boolean(group.allow_control);
+    const allowControl = hasActiveControl(group, nowMs);
+    const unreadRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM chat_messages WHERE group_id = ? AND sender = 'admin' AND read_by_client = 0")
+      .get(group.id);
     const instances = listInstancesForGroup(group.id).map((inst) => {
       const masked = groupMasked || Boolean(inst.privacy_mode);
       const frameMeta = frames.get(inst.id);
@@ -498,6 +677,9 @@ export function createPilotServer(options = {}) {
       endsAt: group.ends_at || (group.last_resumed_at ? group.last_resumed_at + remainingSec * 1000 : null),
       privacyMode: groupMasked,
       allowControl,
+      controlExpiresAt: allowControl ? (group.control_expires_at || null) : null,
+      controlRequestAt: group.control_request_at || null,
+      unreadChatCount: Number(unreadRow?.cnt || 0),
       serverNowMs: nowMs,
       instances,
     };
@@ -637,8 +819,21 @@ export function createPilotServer(options = {}) {
       viewerSummary.set(v.groupId, s);
     }
 
+    const unreadByGroup = new Map();
+    for (const row of db
+      .prepare("SELECT group_id, COUNT(*) AS cnt FROM chat_messages WHERE sender = 'client' AND read_by_admin = 0 GROUP BY group_id")
+      .all()) {
+      unreadByGroup.set(row.group_id, Number(row.cnt || 0));
+    }
+    let totalUnreadChat = 0;
+    let pendingControlRequests = 0;
+
     const groups = listAllGroups().map((g) => {
       const vs = viewerSummary.get(g.id) || { count: 0, liveCount: 0 };
+      const activeControl = hasActiveControl(g, nowMs);
+      const unreadChatCount = unreadByGroup.get(g.id) || 0;
+      totalUnreadChat += unreadChatCount;
+      if (g.control_request_at) pendingControlRequests += 1;
       return {
         id: g.id,
         code: g.code,
@@ -649,7 +844,10 @@ export function createPilotServer(options = {}) {
         remainingSec: computeRemainingSec(g, nowMs),
         endsAt: g.ends_at || null,
         privacyMode: Boolean(g.privacy_mode),
-        allowControl: Boolean(g.allow_control),
+        allowControl: activeControl,
+        controlExpiresAt: activeControl ? (g.control_expires_at || null) : null,
+        controlRequestAt: g.control_request_at || null,
+        unreadChatCount,
         createdAt: g.created_at,
         viewersOnline: vs.count,
         liveViewers: vs.liveCount,
@@ -714,6 +912,8 @@ export function createPilotServer(options = {}) {
       machines,
       groups,
       instances,
+      totalUnreadChat,
+      pendingControlRequests,
     };
   }
 
@@ -727,6 +927,7 @@ export function createPilotServer(options = {}) {
   }
 
   function broadcastPublicShowcase() {
+    if (isClosed) return;
     const data = buildPublicShowcase();
     for (const res of publicStreams) {
       sendSse(res, 'showcase', data);
@@ -738,6 +939,7 @@ export function createPilotServer(options = {}) {
   }
 
   function broadcastAdminState() {
+    if (isClosed) return;
     broadcastPublicShowcase();
     if (adminStreams.size === 0) return;
     const state = buildAdminState();
@@ -747,6 +949,7 @@ export function createPilotServer(options = {}) {
   }
 
   function broadcastAgentDemand() {
+    if (isClosed) return;
     if (agentStreams.size === 0) return;
     const demand = computeDemandMap();
     for (const res of agentStreams) {
@@ -938,8 +1141,17 @@ export function createPilotServer(options = {}) {
     const runningGroups = db.prepare("SELECT * FROM groups WHERE status = 'RUNNING'").all();
     for (const g of runningGroups) {
       if (computeRemainingSec(g, now) <= 0) {
-        db.prepare("UPDATE groups SET status = 'COMPLETED', remaining_sec = 0, last_resumed_at = NULL WHERE id = ?").run(g.id);
+        db.prepare("UPDATE groups SET status = 'COMPLETED', remaining_sec = 0, last_resumed_at = NULL, allow_control = 0, control_expires_at = NULL, control_request_at = NULL WHERE id = ?").run(g.id);
+        clearControlExpiryTimer(g.id);
+        closeControlWsForGroup(g.id);
         broadcastGroupUpdate(g.id);
+        changed = true;
+      }
+    }
+    const timedControlGroups = db.prepare('SELECT id, control_expires_at FROM groups WHERE allow_control = 1 AND control_expires_at IS NOT NULL').all();
+    for (const g of timedControlGroups) {
+      if (now >= Number(g.control_expires_at)) {
+        revokeControlForGroup(g.id, 'expired');
         changed = true;
       }
     }
@@ -965,6 +1177,15 @@ export function createPilotServer(options = {}) {
   }, 10_000);
   housekeepingTimer.unref();
 
+  // Restore any active timed remote-control expirations across restarts
+  for (const row of db.prepare('SELECT id, control_expires_at FROM groups WHERE allow_control = 1 AND control_expires_at IS NOT NULL').all()) {
+    if (Date.now() >= Number(row.control_expires_at)) {
+      db.prepare('UPDATE groups SET allow_control = 0, control_expires_at = NULL WHERE id = ?').run(row.id);
+    } else {
+      scheduleControlExpiry(row.id, row.control_expires_at);
+    }
+  }
+
   function isHttpsRequest(req) {
     if (!TRUST_PROXY) return false;
     const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
@@ -984,6 +1205,7 @@ export function createPilotServer(options = {}) {
   }
 
   function sendJson(res, status, data, extraHeaders = {}, req = null) {
+    if (!res || res.writableEnded || res.destroyed) return;
     const body = JSON.stringify(data);
     res.writeHead(status, {
       ...securityHeadersFor(req),
@@ -1258,11 +1480,93 @@ export function createPilotServer(options = {}) {
           const arr = frameRates.get(inst.id);
           measuredFps[inst.id] = arr ? arr.filter((t) => now - t <= 1000).length : 0;
         }
+        const lastChatRow = db.prepare('SELECT MAX(created_at) AS lastAt FROM chat_messages WHERE group_id = ?').get(group.id);
         return sendJson(res, 200, {
           group: formatted,
           showcase: buildPublicShowcase(now),
           measuredFps,
+          lastChatAt: lastChatRow?.lastAt || null,
         });
+      }
+
+      if (method === 'POST' && pathname === '/api/client/control-request') {
+        const body = await readJson(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Invalid access code' });
+        const now = Date.now();
+        if (effectiveStatus(group, now) === 'COMPLETED') {
+          return sendJson(res, 403, { error: 'Session ended' });
+        }
+        if (body.action === 'cancel') {
+          db.prepare("UPDATE groups SET control_request_at = NULL, control_request_note = '' WHERE id = ?").run(group.id);
+          broadcastGroupUpdate(group.id);
+          return sendJson(res, 200, { ok: true, group: formatGroupForClient(getGroupById(group.id), now) });
+        }
+        if (hasActiveControl(group, now)) {
+          return sendJson(res, 200, { ok: true, alreadyAllowed: true, group: formatGroupForClient(group, now) });
+        }
+        const note = String(body.note || '').trim().slice(0, 160);
+        db.prepare('UPDATE groups SET control_request_at = ?, control_request_note = ? WHERE id = ?').run(now, note, group.id);
+        const updated = getGroupById(group.id);
+        for (const r of adminStreams) {
+          sendSse(r, 'control_request', {
+            groupId: updated.id,
+            clientName: updated.client_name,
+            code: updated.code,
+            requestedAt: now,
+            note,
+          });
+        }
+        broadcastGroupUpdate(group.id);
+        return sendJson(res, 200, { ok: true, group: formatGroupForClient(updated, now) });
+      }
+
+      if (method === 'GET' && pathname === '/api/client/chat') {
+        const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Access code not found' });
+        const messages = listChatMessages(group.id);
+        const unreadCount = messages.filter((m) => m.sender === 'admin' && !m.readByClient).length;
+        return sendJson(res, 200, { messages, unreadCount });
+      }
+
+      if (method === 'POST' && pathname === '/api/client/chat') {
+        const body = await readJson(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Access code not found' });
+        const text = String(body.body || '').trim().slice(0, 1000);
+        if (!text) return sendJson(res, 400, { error: 'Message cannot be empty.' });
+        const now = Date.now();
+        const id = crypto.randomUUID();
+        db.prepare(
+          `INSERT INTO chat_messages (id, group_id, sender, body, read_by_admin, read_by_client, created_at)
+           VALUES (?, ?, 'client', ?, 0, 1, ?)`
+        ).run(id, group.id, text, now);
+        const message = {
+          id,
+          groupId: group.id,
+          clientName: group.client_name,
+          sender: 'client',
+          body: text,
+          readByAdmin: false,
+          readByClient: true,
+          createdAt: now,
+        };
+        broadcastChatMessage(group.id, message);
+        broadcastAdminState();
+        return sendJson(res, 201, { ok: true, message });
+      }
+
+      if (method === 'POST' && pathname === '/api/client/chat/read') {
+        const body = await readJson(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        const group = getGroupByCode(code);
+        if (!group) return sendJson(res, 404, { error: 'Access code not found' });
+        db.prepare("UPDATE chat_messages SET read_by_client = 1 WHERE group_id = ? AND sender = 'admin' AND read_by_client = 0").run(group.id);
+        broadcastChatRead(group.id, 'client');
+        return sendJson(res, 200, { ok: true });
       }
 
       if (method === 'POST' && pathname === '/api/client/input') {
@@ -1270,9 +1574,15 @@ export function createPilotServer(options = {}) {
         const code = String(body.code || '').trim().toUpperCase();
         const instanceId = String(body.instanceId || '').trim();
         const group = getGroupByCode(code);
+        const now = Date.now();
         if (!group) return sendJson(res, 404, { error: 'Invalid access code' });
-        if (effectiveStatus(group) === 'COMPLETED') return sendJson(res, 403, { error: 'Session ended' });
-        if (!group.allow_control) return sendJson(res, 403, { error: 'Remote control is disabled for this session' });
+        if (effectiveStatus(group, now) === 'COMPLETED') return sendJson(res, 403, { error: 'Session ended' });
+        if (!hasActiveControl(group, now)) {
+          if (group.allow_control && group.control_expires_at && now >= Number(group.control_expires_at)) {
+            revokeControlForGroup(group.id, 'expired');
+          }
+          return sendJson(res, 403, { error: 'Remote control is disabled or expired for this session' });
+        }
         if (group.privacy_mode) return sendJson(res, 403, { error: 'Privacy Shield is active' });
 
         const inst = db.prepare('SELECT id, hwnd, machine_id, group_id, is_online, privacy_mode FROM instances WHERE id = ?').get(instanceId);
@@ -1499,6 +1809,8 @@ export function createPilotServer(options = {}) {
 
           if (method === 'DELETE') {
             db.prepare('DELETE FROM groups WHERE id = ?').run(groupId);
+            clearControlExpiryTimer(groupId);
+            closeControlWsForGroup(groupId);
             broadcastGroupUpdate(groupId);
             return sendJson(res, 200, { ok: true });
           }
@@ -1515,8 +1827,45 @@ export function createPilotServer(options = {}) {
             let notes = group.notes;
             let privacyMode = group.privacy_mode;
             let allowControl = group.allow_control;
+            let controlExpiresAt = group.control_expires_at ?? null;
+            let controlRequestAt = group.control_request_at ?? null;
+            let controlRequestNote = group.control_request_note ?? '';
             let code = group.code;
-            if (typeof body.allowControl === 'boolean') allowControl = body.allowControl ? 1 : 0;
+            let notifyDenied = false;
+
+            if (body.controlAction === 'approve') {
+              const minsRaw = Number(body.controlMinutes);
+              const mins = Number.isFinite(minsRaw) ? Math.min(120, Math.max(0.01, minsRaw)) : 10;
+              allowControl = 1;
+              controlExpiresAt = now + Math.round(mins * 60_000);
+              controlRequestAt = null;
+              controlRequestNote = '';
+            } else if (body.controlAction === 'deny') {
+              controlRequestAt = null;
+              controlRequestNote = '';
+              notifyDenied = true;
+            } else if (body.controlAction === 'revoke') {
+              allowControl = 0;
+              controlExpiresAt = null;
+              controlRequestAt = null;
+              controlRequestNote = '';
+            } else if (typeof body.allowControl === 'boolean') {
+              allowControl = body.allowControl ? 1 : 0;
+              if (body.allowControl) {
+                const minsRaw = body.controlMinutes !== undefined && body.controlMinutes !== null && body.controlMinutes !== ''
+                  ? Number(body.controlMinutes)
+                  : null;
+                controlExpiresAt = minsRaw !== null && Number.isFinite(minsRaw) && minsRaw > 0
+                  ? now + Math.round(Math.min(120, Math.max(0.01, minsRaw)) * 60_000)
+                  : null;
+                controlRequestAt = null;
+                controlRequestNote = '';
+              } else {
+                controlExpiresAt = null;
+                controlRequestAt = null;
+                controlRequestNote = '';
+              }
+            }
 
             if (typeof body.clientName === 'string' && body.clientName.trim()) {
               clientName = body.clientName.trim().slice(0, 80);
@@ -1570,9 +1919,38 @@ export function createPilotServer(options = {}) {
 
             db.prepare(`
               UPDATE groups
-              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, ends_at = ?, privacy_mode = ?, allow_control = ?
+              SET code = ?, client_name = ?, notes = ?, status = ?, duration_sec = ?, remaining_sec = ?, last_resumed_at = ?, ends_at = ?, privacy_mode = ?, allow_control = ?, control_expires_at = ?, control_request_at = ?, control_request_note = ?
               WHERE id = ?
-            `).run(code, clientName, notes, status, durationSec, remainingSec, lastResumedAt, endsAt, privacyMode, allowControl, groupId);
+            `).run(
+              code,
+              clientName,
+              notes,
+              status,
+              durationSec,
+              remainingSec,
+              lastResumedAt,
+              endsAt,
+              privacyMode,
+              allowControl,
+              controlExpiresAt,
+              controlRequestAt,
+              controlRequestNote,
+              groupId
+            );
+
+            if (allowControl && controlExpiresAt) {
+              scheduleControlExpiry(groupId, controlExpiresAt);
+            } else {
+              clearControlExpiryTimer(groupId);
+              if (!allowControl) closeControlWsForGroup(groupId);
+            }
+            if (notifyDenied) {
+              for (const v of viewers.values()) {
+                if (v.groupId === groupId && v.res) {
+                  sendSse(v.res, 'control_denied', { groupId });
+                }
+              }
+            }
 
             if (Array.isArray(body.instanceIds)) {
               const desired = new Set(body.instanceIds.map(String));
@@ -1730,6 +2108,102 @@ export function createPilotServer(options = {}) {
               `UPDATE products SET category_id = ?, title = ?, price = ?, original_price = ?, stock = ?, image_url = ?, description = ? WHERE id = ?`
             ).run(categoryId, title, price, originalPrice, stock, imageUrl, description, prodId);
             return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+          }
+        }
+
+        // ---------------- ADMIN PILOTING SERVICES ----------------
+        if (method === 'POST' && pathname === '/api/admin/services') {
+          const body = await readJson(req, 2 * 1024 * 1024);
+          const title = String(body.title || '').trim().slice(0, 80);
+          const imageUrl = sanitizeImageUrl(body.imageUrl);
+          const description = String(body.description || '').trim().slice(0, 2000);
+          const sideNote = String(body.sideNote || '').trim().slice(0, 1200);
+          if (!title) return sendJson(res, 400, { error: 'Game / service name is required.' });
+          const id = crypto.randomUUID();
+          db.prepare(
+            `INSERT INTO services (id, title, image_url, description, side_note, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          ).run(id, title, imageUrl, description, sideNote, Date.now());
+          return sendJson(res, 201, { id, catalog: buildCatalog() });
+        }
+
+        const svcMatch = pathname.match(/^\/api\/admin\/services\/([^/]+)$/);
+        if (svcMatch) {
+          const svcId = decodeURIComponent(svcMatch[1]);
+          const existing = db.prepare('SELECT * FROM services WHERE id = ?').get(svcId);
+          if (!existing) return sendJson(res, 404, { error: 'Service not found.' });
+
+          if (method === 'DELETE') {
+            db.prepare('DELETE FROM services WHERE id = ?').run(svcId);
+            return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+          }
+
+          if (method === 'PATCH') {
+            const body = await readJson(req, 2 * 1024 * 1024);
+            const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : existing.title;
+            const imageUrl = body.imageUrl !== undefined ? sanitizeImageUrl(body.imageUrl) : existing.image_url;
+            const description = body.description !== undefined ? String(body.description || '').trim().slice(0, 2000) : existing.description;
+            const sideNote = body.sideNote !== undefined ? String(body.sideNote || '').trim().slice(0, 1200) : existing.side_note;
+            db.prepare(
+              'UPDATE services SET title = ?, image_url = ?, description = ?, side_note = ? WHERE id = ?'
+            ).run(title, imageUrl, description, sideNote, svcId);
+            return sendJson(res, 200, { ok: true, catalog: buildCatalog() });
+          }
+        }
+
+        // ---------------- ADMIN CLIENT CHAT ----------------
+        if (method === 'GET' && pathname === '/api/admin/chat/threads') {
+          return sendJson(res, 200, { threads: buildAdminChatThreads() });
+        }
+
+        const chatReadMatch = pathname.match(/^\/api\/admin\/chat\/([^/]+)\/read$/);
+        if (chatReadMatch && method === 'POST') {
+          const groupId = decodeURIComponent(chatReadMatch[1]);
+          if (!getGroupById(groupId)) return sendJson(res, 404, { error: 'Client group not found.' });
+          db.prepare("UPDATE chat_messages SET read_by_admin = 1 WHERE group_id = ? AND sender = 'client' AND read_by_admin = 0").run(groupId);
+          broadcastChatRead(groupId, 'admin');
+          broadcastAdminState();
+          return sendJson(res, 200, { ok: true });
+        }
+
+        const chatGroupMatch = pathname.match(/^\/api\/admin\/chat\/([^/]+)$/);
+        if (chatGroupMatch) {
+          const groupId = decodeURIComponent(chatGroupMatch[1]);
+          const group = getGroupById(groupId);
+          if (!group) return sendJson(res, 404, { error: 'Client group not found.' });
+
+          if (method === 'GET') {
+            return sendJson(res, 200, {
+              groupId,
+              clientName: group.client_name,
+              code: group.code,
+              messages: listChatMessages(groupId),
+            });
+          }
+
+          if (method === 'POST') {
+            const body = await readJson(req);
+            const text = String(body.body || '').trim().slice(0, 1000);
+            if (!text) return sendJson(res, 400, { error: 'Message cannot be empty.' });
+            const now = Date.now();
+            const id = crypto.randomUUID();
+            db.prepare(
+              `INSERT INTO chat_messages (id, group_id, sender, body, read_by_admin, read_by_client, created_at)
+               VALUES (?, ?, 'admin', ?, 1, 0, ?)`
+            ).run(id, groupId, text, now);
+            const message = {
+              id,
+              groupId,
+              clientName: group.client_name,
+              sender: 'admin',
+              body: text,
+              readByAdmin: true,
+              readByClient: false,
+              createdAt: now,
+            };
+            broadcastChatMessage(groupId, message);
+            broadcastAdminState();
+            return sendJson(res, 201, { ok: true, message });
           }
         }
 
@@ -2032,17 +2506,23 @@ export function createPilotServer(options = {}) {
 
       sendJson(res, 405, { error: 'Method not allowed' });
     } catch (err) {
+      if (err?.code === 'ECONNRESET' || err?.message === 'aborted' || req.aborted || res.destroyed) {
+        return;
+      }
       const status = err?.status || 500;
       if (status >= 500) console.error('[Server Error]', err);
-      if (!res.headersSent) {
+      if (!res.headersSent && !res.writableEnded && !res.destroyed) {
         sendJson(res, status, { error: status >= 500 ? 'Internal server error' : err.message });
       }
     }
   });
 
   function close() {
+    isClosed = true;
     clearInterval(housekeepingTimer);
-    for (const v of viewers.values()) v.res.end();
+    for (const t of controlExpiryTimers.values()) clearTimeout(t);
+    controlExpiryTimers.clear();
+    for (const v of viewers.values()) v.res?.end?.();
     for (const set of mjpegStreams.values()) {
       for (const entry of set) entry.res.end();
     }
@@ -2058,6 +2538,7 @@ export function createPilotServer(options = {}) {
     publicStreams.clear();
     agentWsSockets.clear();
     clientWsSockets.clear();
+    clientWsByGroup.clear();
     db.close();
     return new Promise((resolve) => server.close(resolve));
   }
@@ -2124,7 +2605,8 @@ export function createPilotServer(options = {}) {
       const code = String(u.searchParams.get('code') || '').trim().toUpperCase();
       const instanceId = String(u.searchParams.get('instanceId') || '').trim();
       const group = getGroupByCode(code);
-      if (!group || !group.allow_control || effectiveStatus(group) === 'COMPLETED') {
+      const nowWs = Date.now();
+      if (!group || !hasActiveControl(group, nowWs) || effectiveStatus(group, nowWs) === 'COMPLETED') {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
         return;
       }
@@ -2145,6 +2627,12 @@ export function createPilotServer(options = {}) {
       );
       let cachedMachineId = inst.machine_id || 'PC-1';
       clientWsSockets.add(socket);
+      let groupWsSet = clientWsByGroup.get(group.id);
+      if (!groupWsSet) {
+        groupWsSet = new Set();
+        clientWsByGroup.set(group.id, groupWsSet);
+      }
+      groupWsSet.add(socket);
       let lastAuthCheckAt = Date.now();
       let cachedHwnd = inst.hwnd;
       let cachedAllowed = true;
@@ -2168,7 +2656,7 @@ export function createPilotServer(options = {}) {
               ? db.prepare('SELECT hwnd, machine_id, group_id, is_online, privacy_mode FROM instances WHERE id = ?').get(instanceId)
               : null;
             cachedAllowed = Boolean(
-              g && g.allow_control && effectiveStatus(g, now) !== 'COMPLETED' && cur && cur.group_id === g.id && !cur.privacy_mode && cur.is_online
+              g && hasActiveControl(g, now) && effectiveStatus(g, now) !== 'COMPLETED' && cur && cur.group_id === g.id && !cur.privacy_mode && cur.is_online
             );
             if (cur) {
               cachedHwnd = cur.hwnd;
@@ -2204,6 +2692,11 @@ export function createPilotServer(options = {}) {
         () => {
           clearInterval(pingTimer);
           clientWsSockets.delete(socket);
+          const s = clientWsByGroup.get(group.id);
+          if (s) {
+            s.delete(socket);
+            if (s.size === 0) clientWsByGroup.delete(group.id);
+          }
         }
       );
     } catch {
