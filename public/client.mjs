@@ -109,18 +109,41 @@ const mcPanelClose = document.getElementById('mc-panel-close');
 const mcKeymapToggle = document.getElementById('mc-keymap-toggle');
 const mcEditBtn = document.getElementById('mc-edit-btn');
 const mcModeTouch = document.getElementById('mc-mode-touch');
-const mcModeCursor = document.getElementById('mc-mode-cursor');
-const mcVmouseToggle = document.getElementById('mc-vmouse-toggle');
+const mcModeMouse = document.getElementById('mc-mode-mouse');
+const mcCamBtn = document.getElementById('mc-cam-btn');
 const mcKbBtn = document.getElementById('mc-kb-btn');
 const mcEditBar = document.getElementById('mc-edit-bar');
-const mcAddKeyBtn = document.getElementById('mc-add-key-btn');
+const mcSingleKeyBtn = document.getElementById('mc-single-key-btn');
+const mcComboKeyBtn = document.getElementById('mc-combo-key-btn');
+const mcEditCamBtn = document.getElementById('mc-edit-cam-btn');
 const mcResetKeysBtn = document.getElementById('mc-reset-keys-btn');
+const mcClearKeysBtn = document.getElementById('mc-clear-keys-btn');
+const mcCancelKeysBtn = document.getElementById('mc-cancel-keys-btn');
 const mcSaveKeysBtn = document.getElementById('mc-save-keys-btn');
+const mcKeyPicker = document.getElementById('mc-key-picker');
+const mcPickerBack = document.getElementById('mc-picker-back');
+const mcPickerTitle = document.getElementById('mc-picker-title');
+const mcComboActions = document.getElementById('mc-combo-actions');
+const mcComboClear = document.getElementById('mc-combo-clear');
+const mcComboSave = document.getElementById('mc-combo-save');
+const mcComboSlots = document.getElementById('mc-combo-slots');
+const mcPickerGrid = document.getElementById('mc-picker-grid');
+const mcPickerSpecialTab = document.getElementById('mc-picker-special-tab');
+const mcCameraSheet = document.getElementById('mc-camera-sheet');
+const mcCamBack = document.getElementById('mc-cam-back');
+const mcCamEnabled = document.getElementById('mc-cam-enabled');
+const mcCamSx = document.getElementById('mc-cam-sx');
+const mcCamSy = document.getElementById('mc-cam-sy');
+const mcCamSxVal = document.getElementById('mc-cam-sx-val');
+const mcCamSyVal = document.getElementById('mc-cam-sy-val');
+const mcCamBlockOutside = document.getElementById('mc-cam-block-outside');
+const mcTipPill = document.getElementById('mc-tip-pill');
 const mobileTouchOverlay = document.getElementById('mobile-touch-overlay');
 const vmouseWidget = document.getElementById('virtual-mouse-widget');
 const vmouseClose = document.getElementById('vmouse-close');
 const vmouseLeft = document.getElementById('vmouse-left');
 const vmouseRight = document.getElementById('vmouse-right');
+const vmouseMid = document.getElementById('vmouse-mid');
 const vmouseScrollUp = document.getElementById('vmouse-scroll-up');
 const vmouseScrollDown = document.getElementById('vmouse-scroll-down');
 const vmouseDrag = document.getElementById('vmouse-drag');
@@ -1136,24 +1159,41 @@ function renderDashboard(group) {
 const IS_TOUCH_DEVICE = window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 0;
 
 const DEFAULT_KEYMAP = [
-  { id: 'joy', kind: 'joystick', label: 'WASD', x: 14, y: 74, size: 104 },
-  { id: 'space', kind: 'key', label: 'Space', code: 'Space', key: ' ', x: 84, y: 66, size: 62, cls: 'km-jump' },
-  { id: 'cam', kind: 'cam', label: 'Cam', x: 74, y: 50, size: 58, cls: 'km-cam' },
-  { id: 'e', kind: 'key', label: 'E', code: 'KeyE', key: 'e', x: 92, y: 48, size: 46 },
-  { id: 'shift', kind: 'toggle', label: 'Shift', code: 'ShiftLeft', key: 'Shift', x: 92, y: 82, size: 46 },
-  { id: 'd1', kind: 'key', label: '1', code: 'Digit1', key: '1', x: 54, y: 86, size: 42 },
-  { id: 'd2', kind: 'key', label: '2', code: 'Digit2', key: '2', x: 62, y: 86, size: 42 },
-  { id: 'd3', kind: 'key', label: '3', code: 'Digit3', key: '3', x: 70, y: 86, size: 42 },
-  { id: 'd4', kind: 'key', label: '4', code: 'Digit4', key: '4', x: 78, y: 86, size: 42 },
-  { id: 'esc', kind: 'key', label: 'Esc', code: 'Escape', key: 'Escape', x: 10, y: 12, size: 40 },
+  { id: 'joy', kind: 'joystick', label: 'WASD', x: 13, y: 74, size: 108 },
+  { id: 'space', kind: 'key', label: 'Space', code: 'Space', key: ' ', x: 80, y: 52, size: 64, cls: 'km-jump' },
+  { id: 'c', kind: 'key', label: 'C', code: 'KeyC', key: 'c', x: 89, y: 56, size: 58 },
+  { id: 'd1', kind: 'key', label: '1', code: 'Digit1', key: '1', x: 56, y: 80, size: 44 },
+  { id: 'd2', kind: 'key', label: '2', code: 'Digit2', key: '2', x: 63, y: 80, size: 44 },
+  { id: 'd3', kind: 'key', label: '3', code: 'Digit3', key: '3', x: 70, y: 82, size: 44 },
+  { id: 'd4', kind: 'key', label: '4', code: 'Digit4', key: '4', x: 77, y: 80, size: 44 },
+  { id: 'ctrl', kind: 'key', label: 'Ctrl', code: 'ControlLeft', key: 'Control', x: 94, y: 73, size: 42 },
+  { id: 'esc', kind: 'key', label: 'Esc', code: 'Escape', key: 'Escape', x: 11, y: 12, size: 42 },
+  { id: 'enter', kind: 'key', label: 'Enter', code: 'Enter', key: 'Enter', x: 85, y: 90, size: 44 },
 ];
+
+const DEFAULT_CAM_CFG = {
+  enabled: IS_TOUCH_DEVICE,
+  trigger: 'right', // 'follow' | 'left' | 'right' | 'middle'
+  area: 'right', // 'full' | 'right'
+  sensX: 2.0,
+  sensY: 2.0,
+  blockOutsideClicks: false,
+};
 
 function loadKeymap() {
   try {
-    const raw = JSON.parse(localStorage.getItem('clover_keymap_v1') || 'null');
-    if (Array.isArray(raw) && raw.length > 0) return raw;
+    const raw = JSON.parse(localStorage.getItem('clover_keymap_v2') || 'null');
+    if (Array.isArray(raw)) return raw;
   } catch {}
   return DEFAULT_KEYMAP.map((k) => ({ ...k }));
+}
+
+function loadCamCfg() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('clover_cam_cfg_v1') || 'null');
+    if (raw && typeof raw === 'object') return { ...DEFAULT_CAM_CFG, ...raw };
+  } catch {}
+  return { ...DEFAULT_CAM_CFG };
 }
 
 const controlState = {
@@ -1172,16 +1212,28 @@ const controlState = {
   wsReconnectTimer: null,
   panelOpen: false,
   editingKeymap: false,
+  keymapBackup: null,
+  pickerMode: null, // null | 'single' | 'combo'
+  pickerTab: 'main',
+  comboDraft: [],
+  cameraSheetOpen: false,
   touchPadVisible: IS_TOUCH_DEVICE,
-  virtualMouseVisible: false,
-  touchMode: 'touch', // 'touch' | 'cursor'
+  touchMode: 'touch', // 'touch' | 'mouse'
   keymap: loadKeymap(),
+  camCfg: loadCamCfg(),
   virtualX: 0.5,
   virtualY: 0.5,
-  vPointerId: null,
-  vDownX: 0,
-  vDownY: 0,
-  vMoved: false,
+  // 3D camera swipe state on screen
+  camSwipePid: null,
+  camSwipeDownX: 0,
+  camSwipeDownY: 0,
+  camSwipeLastX: 0,
+  camSwipeLastY: 0,
+  camSwipeMoved: false,
+  camSwipeButton: null,
+  camSwipeAccDx: 0,
+  camSwipeAccDy: 0,
+  camSwipeSentAt: 0,
   joyPointerId: null,
   joyKeys: new Set(),
   camPointerId: null,
@@ -1369,7 +1421,14 @@ function releaseAllHeldInputs() {
     controlState.camPointerId = null;
     controlState.camMoved = false;
   }
-  controlState.vPointerId = null;
+  if (controlState.camSwipePid !== null) {
+    if (controlState.camSwipeMoved && controlState.camSwipeButton) {
+      sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: controlState.camSwipeButton }, true);
+    }
+    controlState.camSwipePid = null;
+    controlState.camSwipeMoved = false;
+    controlState.camSwipeButton = null;
+  }
   resetJoystickVisual();
   mobileTouchOverlay?.querySelectorAll('.km-item').forEach((el) => {
     el.classList.remove('is-active');
@@ -1383,6 +1442,24 @@ function releaseAllHeldInputs() {
   controlState.accDy = 0;
   controlState.camAccDx = 0;
   controlState.camAccDy = 0;
+  controlState.camSwipeAccDx = 0;
+  controlState.camSwipeAccDy = 0;
+}
+
+function syncCameraSheetUi() {
+  const c = controlState.camCfg;
+  if (mcCamEnabled) mcCamEnabled.checked = Boolean(c.enabled);
+  if (mcCamBlockOutside) mcCamBlockOutside.checked = Boolean(c.blockOutsideClicks);
+  if (mcCamSx) mcCamSx.value = String(c.sensX);
+  if (mcCamSy) mcCamSy.value = String(c.sensY);
+  if (mcCamSxVal) mcCamSxVal.textContent = `${Number(c.sensX).toFixed(1)}x`;
+  if (mcCamSyVal) mcCamSyVal.textContent = `${Number(c.sensY).toFixed(1)}x`;
+  mcCameraSheet?.querySelectorAll('[data-cam-trigger]').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.camTrigger === c.trigger);
+  });
+  mcCameraSheet?.querySelectorAll('[data-cam-area]').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.camArea === c.area);
+  });
 }
 
 function updateControlButtonUi() {
@@ -1396,6 +1473,8 @@ function updateControlButtonUi() {
   if (!state.controlActive) {
     controlState.panelOpen = false;
     controlState.editingKeymap = false;
+    controlState.pickerMode = null;
+    controlState.cameraSheetOpen = false;
   }
   modalControlBtn.setAttribute('aria-pressed', String(state.controlActive));
   modalControlBtn.classList.toggle('btn-primary', state.controlActive);
@@ -1407,17 +1486,24 @@ function updateControlButtonUi() {
     modalPanelBtn.setAttribute('aria-pressed', String(controlState.panelOpen));
     modalPanelBtn.classList.toggle('btn-primary', controlState.panelOpen);
   }
-  mobileControlPanel?.classList.toggle('hidden', !(active && controlState.panelOpen));
-  mcEditBar?.classList.toggle('hidden', !(active && controlState.editingKeymap));
-  if (mcKeymapToggle) mcKeymapToggle.checked = controlState.touchPadVisible;
-  if (mcVmouseToggle) mcVmouseToggle.checked = controlState.virtualMouseVisible;
-  mcModeTouch?.classList.toggle('is-active', controlState.touchMode === 'touch');
-  mcModeCursor?.classList.toggle('is-active', controlState.touchMode === 'cursor');
+  const sheetOpen = Boolean(controlState.pickerMode || controlState.cameraSheetOpen);
+  mobileControlPanel?.classList.toggle('hidden', !(active && controlState.panelOpen && !sheetOpen));
+  mcEditBar?.classList.toggle('hidden', !(active && controlState.editingKeymap && !sheetOpen));
+  mcKeyPicker?.classList.toggle('hidden', !(active && controlState.pickerMode));
+  mcCameraSheet?.classList.toggle('hidden', !(active && controlState.cameraSheetOpen));
 
-  const showOverlay = active && (controlState.touchPadVisible || controlState.editingKeymap);
+  if (mcKeymapToggle) mcKeymapToggle.checked = controlState.touchPadVisible;
+  mcModeTouch?.classList.toggle('is-active', controlState.touchMode === 'touch');
+  mcModeMouse?.classList.toggle('is-active', controlState.touchMode === 'mouse');
+  syncCameraSheetUi();
+
+  const showOverlay = active && (controlState.touchPadVisible || controlState.editingKeymap) && !sheetOpen;
   mobileTouchOverlay?.classList.toggle('hidden', !showOverlay);
   mobileTouchOverlay?.classList.toggle('is-editing', controlState.editingKeymap);
-  vmouseWidget?.classList.toggle('hidden', !(active && controlState.virtualMouseVisible && !controlState.editingKeymap));
+  vmouseWidget?.classList.toggle(
+    'hidden',
+    !(active && controlState.touchMode === 'mouse' && !controlState.editingKeymap && !sheetOpen)
+  );
 
   if (liveFrameImg) {
     liveFrameImg.draggable = false;
@@ -1456,25 +1542,35 @@ liveFrameImg?.addEventListener('contextmenu', (e) => {
 });
 
 liveFrameImg?.addEventListener('pointerdown', (e) => {
-  if (!state.controlActive) return;
+  if (!state.controlActive || controlState.editingKeymap || controlState.pickerMode || controlState.cameraSheetOpen) return;
   e.preventDefault();
   if (document.activeElement && document.activeElement !== document.body) {
     document.activeElement.blur?.();
   }
-  // Virtual Mouse (Cursor) trackpad mode for touchscreens
-  if (e.pointerType === 'touch' && controlState.touchMode === 'cursor') {
-    controlState.vPointerId = e.pointerId;
-    controlState.vDownX = e.clientX;
-    controlState.vDownY = e.clientY;
-    controlState.lastX = e.clientX;
-    controlState.lastY = e.clientY;
-    controlState.vMoved = false;
-    try {
-      liveFrameImg.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
+  if (controlState.panelOpen) {
+    controlState.panelOpen = false;
+    updateControlButtonUi();
+  }
+  // Touch interaction: 3D Camera swipe + optional blockOutsideClicks
+  if (e.pointerType === 'touch') {
+    const rect = liveFrameImg.getBoundingClientRect();
+    const inCamArea =
+      controlState.camCfg.enabled &&
+      (controlState.camCfg.area === 'full' || e.clientX >= rect.left + rect.width / 2);
+    if (inCamArea) {
+      controlState.camSwipePid = e.pointerId;
+      controlState.camSwipeDownX = e.clientX;
+      controlState.camSwipeDownY = e.clientY;
+      controlState.camSwipeLastX = e.clientX;
+      controlState.camSwipeLastY = e.clientY;
+      controlState.camSwipeMoved = false;
+      controlState.camSwipeButton = null;
+      controlState.camSwipeAccDx = 0;
+      controlState.camSwipeAccDy = 0;
+      try { liveFrameImg.setPointerCapture(e.pointerId); } catch {}
+      return;
     }
-    return;
+    if (controlState.touchPadVisible && controlState.camCfg.blockOutsideClicks) return;
   }
   const coords = getNormalizedImageCoords(e, liveFrameImg);
   if (!coords) return;
@@ -1498,24 +1594,31 @@ liveFrameImg?.addEventListener('pointerdown', (e) => {
 liveFrameImg?.addEventListener('pointermove', (e) => {
   if (!state.controlActive) return;
   const now = performance.now();
-  if (controlState.vPointerId === e.pointerId) {
+  if (controlState.camSwipePid === e.pointerId) {
     e.preventDefault();
-    const dx = e.clientX - controlState.lastX;
-    const dy = e.clientY - controlState.lastY;
-    controlState.lastX = e.clientX;
-    controlState.lastY = e.clientY;
-    if (!controlState.vMoved && Math.hypot(e.clientX - controlState.vDownX, e.clientY - controlState.vDownY) > 5) {
-      controlState.vMoved = true;
+    const dx = e.clientX - controlState.camSwipeLastX;
+    const dy = e.clientY - controlState.camSwipeLastY;
+    controlState.camSwipeLastX = e.clientX;
+    controlState.camSwipeLastY = e.clientY;
+    controlState.camSwipeAccDx += dx;
+    controlState.camSwipeAccDy += dy;
+    if (!controlState.camSwipeMoved && Math.hypot(e.clientX - controlState.camSwipeDownX, e.clientY - controlState.camSwipeDownY) > 5) {
+      controlState.camSwipeMoved = true;
+      const trig = controlState.camCfg.trigger;
+      if (trig === 'left' || trig === 'right' || trig === 'middle') {
+        controlState.camSwipeButton = trig;
+        sendRemoteInput({ type: 'down', x: 0.5, y: 0.5, button: trig });
+      }
     }
-    if (!controlState.vMoved) return;
-    const rect = liveFrameImg.getBoundingClientRect();
-    const scaleX = 1.35 / Math.max(1, rect.width);
-    const scaleY = 1.35 / Math.max(1, rect.height);
-    controlState.virtualX = Math.max(0, Math.min(1, controlState.virtualX + dx * scaleX));
-    controlState.virtualY = Math.max(0, Math.min(1, controlState.virtualY + dy * scaleY));
-    if (now - controlState.lastMoveSentAt < 16) return;
-    controlState.lastMoveSentAt = now;
-    sendRemoteInput({ type: 'move', x: controlState.virtualX, y: controlState.virtualY, button: 'left' });
+    if (!controlState.camSwipeMoved || now - controlState.camSwipeSentAt < 12) return;
+    controlState.camSwipeSentAt = now;
+    const sendDx = Math.round(controlState.camSwipeAccDx * controlState.camCfg.sensX);
+    const sendDy = Math.round(controlState.camSwipeAccDy * controlState.camCfg.sensY);
+    controlState.camSwipeAccDx = 0;
+    controlState.camSwipeAccDy = 0;
+    if (sendDx !== 0 || sendDy !== 0) {
+      sendRemoteInput({ type: 'move_rel', dx: sendDx, dy: sendDy });
+    }
     return;
   }
   if (!controlState.heldButton) {
@@ -1559,18 +1662,32 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
 });
 
 function handlePointerRelease(e) {
-  if (controlState.vPointerId === e.pointerId) {
-    const tapped = !controlState.vMoved;
-    controlState.vPointerId = null;
-    controlState.vMoved = false;
+  if (controlState.camSwipePid === e.pointerId) {
+    const moved = controlState.camSwipeMoved;
+    const btn = controlState.camSwipeButton;
+    controlState.camSwipePid = null;
+    controlState.camSwipeMoved = false;
+    controlState.camSwipeButton = null;
     try {
       if (liveFrameImg?.hasPointerCapture?.(e.pointerId)) liveFrameImg.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
+    } catch {}
+    if (moved) {
+      if (controlState.camSwipeAccDx || controlState.camSwipeAccDy) {
+        const dx = Math.round(controlState.camSwipeAccDx * controlState.camCfg.sensX);
+        const dy = Math.round(controlState.camSwipeAccDy * controlState.camCfg.sensY);
+        if (dx || dy) sendRemoteInput({ type: 'move_rel', dx, dy });
+      }
+      if (btn) sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: btn });
+    } else if (!(controlState.touchPadVisible && controlState.camCfg.blockOutsideClicks)) {
+      const coords = getNormalizedImageCoords(e, liveFrameImg);
+      if (coords) {
+        controlState.virtualX = coords.x;
+        controlState.virtualY = coords.y;
+        sendRemoteInput({ type: 'click', x: coords.x, y: coords.y, button: 'left' });
+      }
     }
-    if (tapped) {
-      sendRemoteInput({ type: 'click', x: controlState.virtualX, y: controlState.virtualY, button: 'left' });
-    }
+    controlState.camSwipeAccDx = 0;
+    controlState.camSwipeAccDy = 0;
     return;
   }
   if (!controlState.heldButton) return;
@@ -1665,7 +1782,45 @@ window.addEventListener('blur', () => {
   if (state.controlActive) releaseAllHeldInputs();
 });
 
-// Organized Mobile Controls Panel, Customizable Key Mapping, Virtual Mouse & Soft Keyboard
+// Hover & Hold Description Pill for every control button
+let tipHideTimer = null;
+let tipHoldTimer = null;
+function showControlTip(text, autoHideMs = 0) {
+  if (!mcTipPill || !text) return;
+  clearTimeout(tipHideTimer);
+  mcTipPill.textContent = text;
+  mcTipPill.classList.remove('hidden');
+  if (autoHideMs > 0) {
+    tipHideTimer = setTimeout(() => mcTipPill.classList.add('hidden'), autoHideMs);
+  }
+}
+function hideControlTip() {
+  clearTimeout(tipHideTimer);
+  clearTimeout(tipHoldTimer);
+  mcTipPill?.classList.add('hidden');
+}
+
+liveDialog?.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const el = e.target.closest?.('[data-tip]');
+  if (el?.dataset.tip) showControlTip(el.dataset.tip);
+});
+liveDialog?.addEventListener('pointerout', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  if (e.target.closest?.('[data-tip]')) hideControlTip();
+});
+liveDialog?.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return;
+  const el = e.target.closest?.('[data-tip]');
+  clearTimeout(tipHoldTimer);
+  if (el?.dataset.tip) {
+    tipHoldTimer = setTimeout(() => showControlTip(el.dataset.tip, 2600), 380);
+  }
+});
+liveDialog?.addEventListener('pointerup', () => clearTimeout(tipHoldTimer));
+liveDialog?.addEventListener('pointercancel', () => clearTimeout(tipHoldTimer));
+
+// Organized Controls Panel + Edit Bar + Visual Single/Combo Key Picker + 3D Camera Sheet + Virtual Mouse
 modalPanelBtn?.addEventListener('click', () => {
   modalPanelBtn.blur();
   controlState.panelOpen = !controlState.panelOpen;
@@ -1680,69 +1835,320 @@ mcKeymapToggle?.addEventListener('change', () => {
   if (!controlState.touchPadVisible) releaseAllHeldInputs();
   updateControlButtonUi();
 });
-mcVmouseToggle?.addEventListener('change', () => {
-  controlState.virtualMouseVisible = mcVmouseToggle.checked;
-  updateControlButtonUi();
-});
-vmouseClose?.addEventListener('click', () => {
-  controlState.virtualMouseVisible = false;
-  updateControlButtonUi();
-});
 mcModeTouch?.addEventListener('click', () => {
   controlState.touchMode = 'touch';
   updateControlButtonUi();
+  showControlTip('Touch Mode: tap directly anywhere on screen to click', 2000);
 });
-mcModeCursor?.addEventListener('click', () => {
-  controlState.touchMode = 'cursor';
+mcModeMouse?.addEventListener('click', () => {
+  controlState.touchMode = 'mouse';
+  controlState.panelOpen = false;
+  updateControlButtonUi();
+  showControlTip('Virtual Mouse ON: drag bottom grip to move, L/R to click, ▲/▼ to scroll', 2600);
+});
+vmouseClose?.addEventListener('click', () => {
+  controlState.touchMode = 'touch';
   updateControlButtonUi();
 });
-mcEditBtn?.addEventListener('click', () => {
+
+function enterEditMode() {
+  controlState.keymapBackup = controlState.keymap.map((k) => ({ ...k }));
   controlState.panelOpen = false;
   controlState.touchPadVisible = true;
   controlState.editingKeymap = true;
   releaseAllHeldInputs();
   updateControlButtonUi();
-  showToast('Drag keys to reposition. Tap + Add Key or Save when done.');
-});
+  showControlTip('Drag buttons to move. Tap + Single Key, + Combo Key, or 3D Camera.', 3000);
+}
+
+mcEditBtn?.addEventListener('click', enterEditMode);
 mcSaveKeysBtn?.addEventListener('click', () => {
-  localStorage.setItem('clover_keymap_v1', JSON.stringify(controlState.keymap));
+  localStorage.setItem('clover_keymap_v2', JSON.stringify(controlState.keymap));
+  controlState.keymapBackup = null;
   controlState.editingKeymap = false;
   updateControlButtonUi();
   showToast('Key mapping saved.');
 });
+mcCancelKeysBtn?.addEventListener('click', () => {
+  if (controlState.keymapBackup) {
+    controlState.keymap = controlState.keymapBackup;
+    controlState.keymapBackup = null;
+    renderKeymapOverlay();
+  }
+  controlState.editingKeymap = false;
+  updateControlButtonUi();
+});
 mcResetKeysBtn?.addEventListener('click', () => {
   controlState.keymap = DEFAULT_KEYMAP.map((k) => ({ ...k }));
-  localStorage.removeItem('clover_keymap_v1');
   renderKeymapOverlay();
-  showToast('Key mapping reset to default.');
+  showControlTip('Default Roblox key layout restored (tap Save to keep)', 2200);
+});
+mcClearKeysBtn?.addEventListener('click', () => {
+  controlState.keymap = [];
+  renderKeymapOverlay();
+  showControlTip('All keys cleared. Use + Single Key to add buttons back.', 2200);
 });
 
-function resolveCustomKeySpec(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  const upper = s.toUpperCase();
-  const specials = {
-    SPACE: { label: 'Space', code: 'Space', key: ' ', size: 58 },
-    ENTER: { label: 'Enter', code: 'Enter', key: 'Enter', size: 52 },
-    SHIFT: { label: 'Shift', code: 'ShiftLeft', key: 'Shift', size: 48, kind: 'toggle' },
-    CTRL: { label: 'Ctrl', code: 'ControlLeft', key: 'Control', size: 46 },
-    ALT: { label: 'Alt', code: 'AltLeft', key: 'Alt', size: 44 },
-    TAB: { label: 'Tab', code: 'Tab', key: 'Tab', size: 46 },
-    ESC: { label: 'Esc', code: 'Escape', key: 'Escape', size: 42 },
-  };
-  if (specials[upper]) return { kind: 'key', ...specials[upper] };
-  if (/^[A-Z]$/.test(upper)) return { kind: 'key', label: upper, code: `Key${upper}`, key: upper.toLowerCase(), size: 46 };
-  if (/^[0-9]$/.test(upper)) return { kind: 'key', label: upper, code: `Digit${upper}`, key: upper, size: 44 };
-  if (/^F([1-9]|1[0-2])$/.test(upper)) return { kind: 'key', label: upper, code: upper, key: upper, size: 44 };
-  return { kind: 'key', label: s.slice(0, 4), code: '', key: s[0], size: 46 };
+// 3D Camera Settings Sheet (Image 7)
+function saveCamCfg() {
+  localStorage.setItem('clover_cam_cfg_v1', JSON.stringify(controlState.camCfg));
+  syncCameraSheetUi();
+}
+function openCameraSheet() {
+  controlState.panelOpen = false;
+  controlState.cameraSheetOpen = true;
+  updateControlButtonUi();
+}
+mcCamBtn?.addEventListener('click', openCameraSheet);
+mcEditCamBtn?.addEventListener('click', openCameraSheet);
+mcCamBack?.addEventListener('click', () => {
+  controlState.cameraSheetOpen = false;
+  updateControlButtonUi();
+});
+mcCamEnabled?.addEventListener('change', () => {
+  controlState.camCfg.enabled = mcCamEnabled.checked;
+  saveCamCfg();
+});
+mcCamBlockOutside?.addEventListener('change', () => {
+  controlState.camCfg.blockOutsideClicks = mcCamBlockOutside.checked;
+  saveCamCfg();
+});
+mcCamSx?.addEventListener('input', () => {
+  controlState.camCfg.sensX = Number(mcCamSx.value) || 2.0;
+  saveCamCfg();
+});
+mcCamSy?.addEventListener('input', () => {
+  controlState.camCfg.sensY = Number(mcCamSy.value) || 2.0;
+  saveCamCfg();
+});
+mcCameraSheet?.querySelectorAll('[data-cam-trigger]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    controlState.camCfg.trigger = btn.dataset.camTrigger;
+    saveCamCfg();
+  });
+});
+mcCameraSheet?.querySelectorAll('[data-cam-area]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    controlState.camCfg.area = btn.dataset.camArea;
+    saveCamCfg();
+  });
+});
+
+// Visual Single Key & Combo Key Picker (Images 5 & 6)
+const PICKER_KB_ROWS = [
+  [
+    { label: 'Esc', code: 'Escape', key: 'Escape' },
+    ...Array.from({ length: 12 }, (_, i) => ({ label: `F${i + 1}`, code: `F${i + 1}`, key: `F${i + 1}` })),
+  ],
+  [
+    { label: '`', code: 'Backquote', key: '`' },
+    ...'1234567890'.split('').map((d) => ({ label: d, code: `Digit${d}`, key: d })),
+    { label: '-', code: 'Minus', key: '-' },
+    { label: '=', code: 'Equal', key: '=' },
+    { label: '⌫', code: 'Backspace', key: 'Backspace', wide: true },
+  ],
+  [
+    { label: 'Tab', code: 'Tab', key: 'Tab', wide: true },
+    ...'QWERTYUIOP'.split('').map((c) => ({ label: c, code: `Key${c}`, key: c.toLowerCase() })),
+    { label: '[', code: 'BracketLeft', key: '[' },
+    { label: ']', code: 'BracketRight', key: ']' },
+    { label: '\\', code: 'Backslash', key: '\\' },
+  ],
+  [
+    { label: 'Caps', code: 'CapsLock', key: 'CapsLock', wide: true },
+    ...'ASDFGHJKL'.split('').map((c) => ({ label: c, code: `Key${c}`, key: c.toLowerCase() })),
+    { label: ';', code: 'Semicolon', key: ';' },
+    { label: "'", code: 'Quote', key: "'" },
+    { label: 'Enter', code: 'Enter', key: 'Enter', wide: true },
+  ],
+  [
+    { label: 'Shift', code: 'ShiftLeft', key: 'Shift', wide: true },
+    ...'ZXCVBNM'.split('').map((c) => ({ label: c, code: `Key${c}`, key: c.toLowerCase() })),
+    { label: ',', code: 'Comma', key: ',' },
+    { label: '.', code: 'Period', key: '.' },
+    { label: '/', code: 'Slash', key: '/' },
+    { label: 'Shift', code: 'ShiftRight', key: 'Shift', wide: true },
+  ],
+  [
+    { label: 'Ctrl', code: 'ControlLeft', key: 'Control', wide: true },
+    { label: 'Alt', code: 'AltLeft', key: 'Alt' },
+    { label: 'Space', code: 'Space', key: ' ', space: true },
+    { label: '←', code: 'ArrowLeft', key: 'ArrowLeft' },
+    { label: '↑', code: 'ArrowUp', key: 'ArrowUp' },
+    { label: '↓', code: 'ArrowDown', key: 'ArrowDown' },
+    { label: '→', code: 'ArrowRight', key: 'ArrowRight' },
+    { label: 'Del', code: 'Delete', key: 'Delete' },
+  ],
+];
+
+const PICKER_MOUSE_ITEMS = [
+  { label: 'L-Click', kind: 'mouse', button: 'left' },
+  { label: 'R-Click', kind: 'mouse', button: 'right' },
+  { label: 'M-Click', kind: 'mouse', button: 'middle' },
+  { label: 'Scroll ↑', kind: 'wheel', deltaY: -120 },
+  { label: 'Scroll ↓', kind: 'wheel', deltaY: 120 },
+];
+
+const PICKER_SPECIAL_ITEMS = [
+  { label: 'WASD Joystick', kind: 'joystick', size: 108 },
+  { label: '3D Cam Pad', kind: 'cam', size: 58, cls: 'km-cam' },
+  { label: 'Shift Toggle', kind: 'toggle', code: 'ShiftLeft', key: 'Shift', size: 48 },
+];
+
+function renderComboSlots() {
+  if (!mcComboSlots) return;
+  mcComboSlots.replaceChildren();
+  const count = Math.max(2, Math.min(4, controlState.comboDraft.length + (controlState.comboDraft.length < 4 ? 1 : 0)));
+  for (let i = 0; i < count; i++) {
+    if (i > 0) {
+      const plus = document.createElement('span');
+      plus.textContent = '+';
+      mcComboSlots.append(plus);
+    }
+    const chip = document.createElement('span');
+    const item = controlState.comboDraft[i];
+    chip.className = `mc-combo-chip${item ? ' is-filled' : ''}`;
+    chip.textContent = item ? item.label : 'Add';
+    mcComboSlots.append(chip);
+  }
 }
 
-mcAddKeyBtn?.addEventListener('click', () => {
-  const raw = window.prompt('Enter key to add (e.g. C, F, Q, R, 5, Ctrl, Tab, Enter):');
-  const spec = resolveCustomKeySpec(raw);
-  if (!spec) return;
-  controlState.keymap.push({ id: `k_${Date.now()}`, ...spec, x: 50, y: 50 });
+function renderKeyPicker() {
+  if (!mcPickerGrid) return;
+  const isCombo = controlState.pickerMode === 'combo';
+  if (mcPickerTitle) {
+    mcPickerTitle.textContent = isCombo
+      ? 'Tap 2–4 keys below to create a Combo button.'
+      : 'Tap any key below to add it to the screen.';
+  }
+  mcComboActions?.classList.toggle('hidden', !isCombo);
+  mcComboSlots?.classList.toggle('hidden', !isCombo);
+  mcPickerSpecialTab?.classList.toggle('hidden', isCombo);
+  if (isCombo) renderComboSlots();
+
+  mcKeyPicker?.querySelectorAll('[data-picker-tab]').forEach((t) => {
+    t.classList.toggle('is-active', t.dataset.pickerTab === controlState.pickerTab);
+  });
+
+  mcPickerGrid.replaceChildren();
+  const addPickedItem = (spec) => {
+    if (isCombo) {
+      if (controlState.comboDraft.length >= 4) return;
+      if (spec.kind === 'wheel' || spec.kind === 'joystick' || spec.kind === 'cam') return;
+      controlState.comboDraft.push(spec);
+      renderComboSlots();
+      return;
+    }
+    const offset = (controlState.keymap.length % 5) * 4;
+    controlState.keymap.push({
+      id: `k_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: spec.kind || 'key',
+      label: spec.label,
+      code: spec.code || '',
+      key: spec.key || '',
+      button: spec.button,
+      deltaY: spec.deltaY,
+      cls: spec.cls || '',
+      size: spec.size || (spec.label.length > 3 ? 54 : 46),
+      x: 42 + offset,
+      y: 44 + offset,
+    });
+    controlState.pickerMode = null;
+    renderKeymapOverlay();
+    updateControlButtonUi();
+    showControlTip(`Added "${spec.label}" — drag to position it, then tap Save.`, 2400);
+  };
+
+  if (controlState.pickerTab === 'main') {
+    for (const row of PICKER_KB_ROWS) {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'mc-kb-row';
+      for (const k of row) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `mc-kbtn${k.space ? ' mc-kbtn-space' : k.wide ? ' mc-kbtn-wide' : ''}`;
+        btn.textContent = k.label;
+        btn.addEventListener('click', () => addPickedItem({ kind: 'key', ...k }));
+        rowEl.append(btn);
+      }
+      mcPickerGrid.append(rowEl);
+    }
+  } else if (controlState.pickerTab === 'mouse') {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'mc-kb-row';
+    for (const m of PICKER_MOUSE_ITEMS) {
+      if (isCombo && m.kind === 'wheel') continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mc-kbtn mc-kbtn-wide';
+      btn.textContent = m.label;
+      btn.addEventListener('click', () => addPickedItem(m));
+      rowEl.append(btn);
+    }
+    mcPickerGrid.append(rowEl);
+  } else {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'mc-kb-row';
+    for (const sp of PICKER_SPECIAL_ITEMS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mc-kbtn mc-kbtn-wide';
+      btn.textContent = sp.label;
+      btn.addEventListener('click', () => addPickedItem(sp));
+      rowEl.append(btn);
+    }
+    mcPickerGrid.append(rowEl);
+  }
+}
+
+mcSingleKeyBtn?.addEventListener('click', () => {
+  controlState.pickerMode = 'single';
+  controlState.pickerTab = 'main';
+  renderKeyPicker();
+  updateControlButtonUi();
+});
+mcComboKeyBtn?.addEventListener('click', () => {
+  controlState.pickerMode = 'combo';
+  controlState.pickerTab = 'main';
+  controlState.comboDraft = [];
+  renderKeyPicker();
+  updateControlButtonUi();
+});
+mcPickerBack?.addEventListener('click', () => {
+  controlState.pickerMode = null;
+  updateControlButtonUi();
+});
+mcComboClear?.addEventListener('click', () => {
+  controlState.comboDraft = [];
+  renderComboSlots();
+});
+mcComboSave?.addEventListener('click', () => {
+  if (controlState.comboDraft.length < 2) {
+    showControlTip('Select at least 2 keys for a combo.', 2000);
+    return;
+  }
+  const label = controlState.comboDraft.map((k) => k.label).join('+');
+  controlState.keymap.push({
+    id: `c_${Date.now()}`,
+    kind: 'combo',
+    label,
+    keys: controlState.comboDraft.map((k) => ({ kind: k.kind || 'key', code: k.code || '', key: k.key || '', button: k.button })),
+    cls: 'km-combo',
+    size: 56,
+    x: 50,
+    y: 48,
+  });
+  controlState.comboDraft = [];
+  controlState.pickerMode = null;
   renderKeymapOverlay();
+  updateControlButtonUi();
+  showControlTip(`Added combo "${label}" — drag to position, then tap Save.`, 2400);
+});
+mcKeyPicker?.querySelectorAll('[data-picker-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    controlState.pickerTab = tab.dataset.pickerTab;
+    renderKeyPicker();
+  });
 });
 
 const SHIFTED_CHARS = new Set('~!@#$%^&*()_+{}|:"<>?');
@@ -1830,18 +2236,16 @@ function renderKeymapOverlay() {
         '<div class="touch-joystick-knob"></div>';
     }
 
-    if (item.kind !== 'joystick') {
-      const del = document.createElement('span');
-      del.className = 'km-del';
-      del.textContent = '×';
-      del.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        controlState.keymap = controlState.keymap.filter((k) => k.id !== item.id);
-        renderKeymapOverlay();
-      });
-      el.append(del);
-    }
+    const del = document.createElement('span');
+    del.className = 'km-del';
+    del.textContent = '×';
+    del.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      controlState.keymap = controlState.keymap.filter((k) => k.id !== item.id);
+      renderKeymapOverlay();
+    });
+    el.append(del);
 
     attachEditDrag(el, item);
 
@@ -1898,7 +2302,7 @@ function renderKeymapOverlay() {
         try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
         if (wasDrag) {
           if (controlState.camAccDx || controlState.camAccDy) {
-            sendRemoteInput({ type: 'move_rel', dx: Math.round(controlState.camAccDx * 2.2), dy: Math.round(controlState.camAccDy * 2.2) });
+            sendRemoteInput({ type: 'move_rel', dx: Math.round(controlState.camAccDx * controlState.camCfg.sensX), dy: Math.round(controlState.camAccDy * controlState.camCfg.sensY) });
           }
           sendRemoteInput({ type: 'up', x: 0.5, y: 0.5, button: 'right' });
         } else {
@@ -1928,8 +2332,8 @@ function renderKeymapOverlay() {
         const now = performance.now();
         if (!controlState.camMoved || now - controlState.camLastSentAt < 12) return;
         controlState.camLastSentAt = now;
-        const dx = Math.round(controlState.camAccDx * 2.2);
-        const dy = Math.round(controlState.camAccDy * 2.2);
+        const dx = Math.round(controlState.camAccDx * controlState.camCfg.sensX);
+        const dy = Math.round(controlState.camAccDy * controlState.camCfg.sensY);
         controlState.camAccDx = 0; controlState.camAccDy = 0;
         if (dx || dy) sendRemoteInput({ type: 'move_rel', dx, dy });
       });
@@ -1944,6 +2348,59 @@ function renderKeymapOverlay() {
         el.setAttribute('aria-pressed', String(next));
         setRemoteKey(item.code || item.key, item.key, next);
       });
+    } else if (item.kind === 'mouse') {
+      let activePid = null;
+      const rel = (e) => {
+        if (activePid !== e.pointerId) return;
+        activePid = null;
+        el.classList.remove('is-active');
+        try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
+        sendRemoteInput({ type: 'up', x: controlState.virtualX, y: controlState.virtualY, button: item.button || 'left' });
+      };
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        activePid = e.pointerId;
+        el.classList.add('is-active');
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        sendRemoteInput({ type: 'down', x: controlState.virtualX, y: controlState.virtualY, button: item.button || 'left' });
+      });
+      el.addEventListener('pointerup', rel);
+      el.addEventListener('pointercancel', rel);
+    } else if (item.kind === 'wheel') {
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        el.classList.add('is-active');
+        sendRemoteInput({ type: 'wheel', x: controlState.virtualX, y: controlState.virtualY, deltaY: item.deltaY || -120 });
+        setTimeout(() => el.classList.remove('is-active'), 110);
+      });
+    } else if (item.kind === 'combo' && Array.isArray(item.keys)) {
+      let activePid = null;
+      const rel = (e) => {
+        if (activePid !== e.pointerId) return;
+        activePid = null;
+        el.classList.remove('is-active');
+        try { if (el.hasPointerCapture?.(e.pointerId)) el.releasePointerCapture(e.pointerId); } catch {}
+        for (let i = item.keys.length - 1; i >= 0; i--) {
+          const k = item.keys[i];
+          if (k.kind === 'mouse') sendRemoteInput({ type: 'up', x: controlState.virtualX, y: controlState.virtualY, button: k.button || 'left' });
+          else setRemoteKey(k.code || k.key, k.key, false);
+        }
+      };
+      el.addEventListener('pointerdown', (e) => {
+        if (!state.controlActive || controlState.editingKeymap) return;
+        e.preventDefault(); e.stopPropagation();
+        activePid = e.pointerId;
+        el.classList.add('is-active');
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        for (const k of item.keys) {
+          if (k.kind === 'mouse') sendRemoteInput({ type: 'down', x: controlState.virtualX, y: controlState.virtualY, button: k.button || 'left' });
+          else setRemoteKey(k.code || k.key, k.key, true);
+        }
+      });
+      el.addEventListener('pointerup', rel);
+      el.addEventListener('pointercancel', rel);
     } else {
       let activePid = null;
       const rel = (e) => {
@@ -1970,11 +2427,11 @@ function renderKeymapOverlay() {
 
 renderKeymapOverlay();
 
-// Draggable Virtual Mouse Widget (Reference Image 1)
+// Sleek Draggable Virtual Mouse Widget (Image 2 style)
 function getVmouseTipCoords() {
   if (!vmouseWidget || !liveFrameImg) return { x: controlState.virtualX, y: controlState.virtualY };
   const wr = vmouseWidget.getBoundingClientRect();
-  return getNormalizedImageCoords({ clientX: wr.left - 4, clientY: wr.top - 4 }, liveFrameImg) || { x: 0.5, y: 0.5 };
+  return getNormalizedImageCoords({ clientX: wr.left - 8, clientY: wr.top - 8 }, liveFrameImg) || { x: 0.5, y: 0.5 };
 }
 
 if (vmouseDrag && vmouseWidget) {
@@ -2041,6 +2498,7 @@ function bindVmouseButton(btn, button) {
 }
 bindVmouseButton(vmouseLeft, 'left');
 bindVmouseButton(vmouseRight, 'right');
+bindVmouseButton(vmouseMid, 'middle');
 
 vmouseScrollUp?.addEventListener('pointerdown', (e) => {
   if (!state.controlActive) return;

@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" type="image/jpeg" href="/clover-logo.jpg">
   <title>Songza Shop — Roblox Items &amp; Live Pilot Service</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=3">
 </head>
 <body>
   <header class="shop-header">
@@ -519,10 +519,10 @@
         </span>
       </div>
       <div class="row-actions">
-        <button type="button" id="modal-control-btn" class="btn btn-sm hidden" aria-pressed="false" title="Toggle remote mouse & keyboard control">
+        <button type="button" id="modal-control-btn" class="btn btn-sm hidden" aria-pressed="false" data-tip="Turn remote mouse & keyboard control ON or OFF" title="Turn remote mouse & keyboard control ON or OFF">
           <span>Control: OFF</span>
         </button>
-        <button type="button" id="modal-panel-btn" class="btn btn-sm hidden" aria-pressed="false" title="Open mobile controls panel (Key Mapping, Virtual Mouse, Keyboard)">
+        <button type="button" id="modal-panel-btn" class="btn btn-sm hidden" aria-pressed="false" data-tip="Open Controls Panel: Key Mapping, Virtual Mouse, 3D Camera & Keyboard" title="Open Controls Panel: Key Mapping, Virtual Mouse, 3D Camera & Keyboard">
           <span>Controls</span>
         </button>
         <label class="control-group" for="modal-quality-select">
@@ -568,76 +568,183 @@
         <!-- Organized Mobile Control Panel (Drawer) -->
         <aside id="mobile-control-panel" class="mc-panel hidden" aria-label="Remote control settings">
           <div class="mc-panel-head">
-            <strong>Controls</strong>
+            <strong>Remote Controls</strong>
             <button type="button" id="mc-panel-close" class="mc-icon-close" aria-label="Close panel">&times;</button>
           </div>
-          <label class="mc-row">
-            <span>Key Mapping</span>
+
+          <div class="mc-section-label">Key Mapping</div>
+          <label class="mc-row" data-tip="Show or hide on-screen WASD joystick & key buttons" title="Show or hide on-screen WASD joystick & key buttons">
+            <span class="mc-row-text">
+              <strong>Key Mapping</strong>
+              <small>Joystick &amp; on-screen keys</small>
+            </span>
             <input type="checkbox" id="mc-keymap-toggle" class="mc-switch">
           </label>
-          <button type="button" id="mc-edit-btn" class="mc-row mc-row-btn">
-            <span>Edit Controls</span>
-            <span aria-hidden="true">&rsaquo;</span>
+          <button type="button" id="mc-edit-btn" class="mc-row mc-row-btn" data-tip="Drag keys to customize layout, add Single/Combo keys, or configure 3D Camera" title="Drag keys to customize layout, add Single/Combo keys, or configure 3D Camera">
+            <span class="mc-row-text">
+              <strong>Edit Controls</strong>
+              <small>Move keys, add Single/Combo</small>
+            </span>
+            <span class="mc-chevron" aria-hidden="true">&rsaquo;</span>
           </button>
-          <div class="mc-seg" role="group" aria-label="Touch mode">
-            <button type="button" id="mc-mode-touch" class="mc-seg-btn is-active">Touch</button>
-            <button type="button" id="mc-mode-cursor" class="mc-seg-btn">Cursor</button>
+
+          <div class="mc-section-label">Pointer Mode</div>
+          <div class="mc-seg" role="group" aria-label="Pointer mode">
+            <button type="button" id="mc-mode-touch" class="mc-seg-btn is-active" data-tip="Touch Mode: tap directly anywhere on screen to click" title="Touch Mode: tap directly anywhere on screen to click">Touch</button>
+            <button type="button" id="mc-mode-mouse" class="mc-seg-btn" data-tip="Mouse Mode: shows draggable Virtual Mouse (L / R / Scroll / Drag)" title="Mouse Mode: shows draggable Virtual Mouse (L / R / Scroll / Drag)">Mouse</button>
           </div>
-          <label class="mc-row">
-            <span>Virtual Mouse</span>
-            <input type="checkbox" id="mc-vmouse-toggle" class="mc-switch">
-          </label>
-          <button type="button" id="mc-kb-btn" class="mc-row mc-row-btn">
-            <span>Keyboard</span>
-            <span aria-hidden="true">&#9000;</span>
+
+          <div class="mc-section-label">Tools</div>
+          <button type="button" id="mc-cam-btn" class="mc-row mc-row-btn" data-tip="Configure 3D Camera swipe rotation, control area & sensitivity" title="Configure 3D Camera swipe rotation, control area & sensitivity">
+            <span class="mc-row-text">
+              <strong>3D Camera</strong>
+              <small>Swipe look &amp; sensitivity</small>
+            </span>
+            <span class="mc-chevron" aria-hidden="true">&rsaquo;</span>
+          </button>
+          <button type="button" id="mc-kb-btn" class="mc-row mc-row-btn" data-tip="Open phone keyboard to type in Roblox chat, search or inputs" title="Open phone keyboard to type in Roblox chat, search or inputs">
+            <span class="mc-row-text">
+              <strong>Keyboard</strong>
+              <small>Type in chat or inputs</small>
+            </span>
+            <span class="mc-chevron" aria-hidden="true">&#9000;</span>
           </button>
         </aside>
 
-        <!-- Edit Keymap Floating Toolbar -->
+        <!-- Edit Keymap Floating Toolbar (Image 4 layout) -->
         <div id="mc-edit-bar" class="mc-edit-bar hidden" role="toolbar" aria-label="Edit key mapping">
-          <button type="button" id="mc-add-key-btn" class="btn btn-sm">+ Add Key</button>
-          <button type="button" id="mc-reset-keys-btn" class="btn btn-sm">Reset</button>
-          <button type="button" id="mc-save-keys-btn" class="btn btn-sm btn-primary">Save</button>
+          <button type="button" id="mc-single-key-btn" class="mc-ebtn" data-tip="Add a single keyboard key, mouse button, or joystick">+ Single Key</button>
+          <button type="button" id="mc-combo-key-btn" class="mc-ebtn" data-tip="Add a 2-4 key shortcut combo button">+ Combo Key</button>
+          <button type="button" id="mc-edit-cam-btn" class="mc-ebtn" data-tip="Configure 3D camera swipe & sensitivity">3D Camera</button>
+          <button type="button" id="mc-reset-keys-btn" class="mc-ebtn" data-tip="Restore default Roblox key layout">Reset</button>
+          <button type="button" id="mc-clear-keys-btn" class="mc-ebtn" data-tip="Remove all on-screen keys">Clear</button>
+          <button type="button" id="mc-cancel-keys-btn" class="mc-ebtn" data-tip="Discard unsaved edits">Cancel</button>
+          <button type="button" id="mc-save-keys-btn" class="mc-ebtn mc-ebtn-primary" data-tip="Save personalized key layout">Save</button>
         </div>
+
+        <!-- Visual Single Key / Combo Key Picker (Images 5 & 6) -->
+        <div id="mc-key-picker" class="mc-sheet hidden" role="dialog" aria-label="Key picker">
+          <div class="mc-sheet-head">
+            <button type="button" id="mc-picker-back" class="mc-circle-btn" aria-label="Back">&lsaquo;</button>
+            <span id="mc-picker-title" class="mc-sheet-title">Tap a key below to add to the screen.</span>
+            <div id="mc-combo-actions" class="mc-combo-actions hidden">
+              <button type="button" id="mc-combo-clear" class="mc-ebtn">Clear</button>
+              <button type="button" id="mc-combo-save" class="mc-ebtn mc-ebtn-primary">Save</button>
+            </div>
+          </div>
+          <div id="mc-combo-slots" class="mc-combo-slots hidden"></div>
+          <div class="mc-sheet-tabs" role="tablist">
+            <button type="button" class="mc-tab is-active" data-picker-tab="main">Main Keyboard</button>
+            <button type="button" class="mc-tab" data-picker-tab="mouse">Mouse &amp; Wheel</button>
+            <button type="button" class="mc-tab" data-picker-tab="special" id="mc-picker-special-tab">Joystick &amp; Pad</button>
+          </div>
+          <div id="mc-picker-grid" class="mc-picker-grid"></div>
+        </div>
+
+        <!-- 3D Camera Settings Sheet (Image 7) -->
+        <div id="mc-camera-sheet" class="mc-sheet hidden" role="dialog" aria-label="Camera control settings">
+          <div class="mc-sheet-head">
+            <button type="button" id="mc-cam-back" class="mc-circle-btn" aria-label="Back">&lsaquo;</button>
+            <span class="mc-sheet-title">Camera Control</span>
+            <span></span>
+          </div>
+          <div class="mc-cam-body">
+            <label class="mc-cam-card mc-row">
+              <span class="mc-row-text">
+                <strong>Enable 3D Camera Control</strong>
+                <small>Swipe on screen to rotate 3D camera</small>
+              </span>
+              <input type="checkbox" id="mc-cam-enabled" class="mc-switch">
+            </label>
+
+            <div class="mc-cam-card">
+              <div class="mc-section-label">Trigger Mode</div>
+              <div class="mc-cam-modes" role="group" aria-label="3D camera trigger mode">
+                <button type="button" class="mc-seg-btn" data-cam-trigger="follow">Follow Mouse</button>
+                <button type="button" class="mc-seg-btn" data-cam-trigger="left">Drag Left Click</button>
+                <button type="button" class="mc-seg-btn is-active" data-cam-trigger="right">Drag Right Click</button>
+                <button type="button" class="mc-seg-btn" data-cam-trigger="middle">Drag Middle Click</button>
+              </div>
+            </div>
+
+            <div class="mc-cam-card">
+              <div class="mc-row" style="background:transparent;border:0;padding:0">
+                <span class="mc-row-text">
+                  <strong>Control Area</strong>
+                  <small>Where screen swipes rotate camera</small>
+                </span>
+                <div class="mc-seg" style="inline-size:12.5rem">
+                  <button type="button" class="mc-seg-btn" data-cam-area="full">Full Screen</button>
+                  <button type="button" class="mc-seg-btn is-active" data-cam-area="right">Right Half</button>
+                </div>
+              </div>
+              <label class="mc-slider-row">
+                <span>X-Axis Sensitivity <strong id="mc-cam-sx-val">2.0x</strong></span>
+                <input type="range" id="mc-cam-sx" min="0.4" max="4.0" step="0.1" value="2.0">
+              </label>
+              <label class="mc-slider-row">
+                <span>Y-Axis Sensitivity <strong id="mc-cam-sy-val">2.0x</strong></span>
+                <input type="range" id="mc-cam-sy" min="0.4" max="4.0" step="0.1" value="2.0">
+              </label>
+            </div>
+
+            <label class="mc-cam-card mc-row">
+              <span class="mc-row-text">
+                <strong>Disable Clicks Outside Virtual Buttons</strong>
+                <small>Touching empty screen won't trigger clicks to avoid mis-clicks</small>
+              </span>
+              <input type="checkbox" id="mc-cam-block-outside" class="mc-switch">
+            </label>
+          </div>
+        </div>
+
+        <!-- Hover / Hold Description Pill -->
+        <div id="mc-tip-pill" class="mc-tip-pill hidden" role="status" aria-live="polite"></div>
 
         <!-- Customizable Key Mapping Overlay -->
         <div id="mobile-touch-overlay" class="mobile-touch-overlay hidden" aria-label="Mobile key mapping"></div>
 
-        <!-- Draggable Virtual Mouse Widget (L / R / Scroll / Move) -->
+        <!-- Draggable Virtual Mouse Widget (Image 2 style) -->
         <div id="virtual-mouse-widget" class="vmouse hidden" aria-label="Virtual mouse">
-          <span class="vmouse-tip" aria-hidden="true">&#10148;</span>
-          <button type="button" id="vmouse-close" class="vmouse-close" aria-label="Hide virtual mouse">&times;</button>
+          <svg class="vmouse-pointer" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 3l7.2 17 2.6-6.2L20 11.2 4 3z" fill="#ffffff" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <button type="button" id="vmouse-close" class="vmouse-close" data-tip="Close Virtual Mouse & return to Touch mode" aria-label="Close virtual mouse">&times;</button>
           <div class="vmouse-top">
-            <button type="button" id="vmouse-left" class="vmouse-btn vmouse-l" aria-label="Left click">L</button>
+            <button type="button" id="vmouse-left" class="vmouse-btn vmouse-l" data-tip="Left Click (tap or hold)" aria-label="Left click">L</button>
             <div class="vmouse-wheel">
-              <button type="button" id="vmouse-scroll-up" class="vmouse-wbtn" aria-label="Scroll up">&#9652;</button>
-              <button type="button" id="vmouse-scroll-down" class="vmouse-wbtn" aria-label="Scroll down">&#9662;</button>
+              <button type="button" id="vmouse-scroll-up" class="vmouse-wbtn" data-tip="Scroll Up" aria-label="Scroll up">&#9652;</button>
+              <button type="button" id="vmouse-mid" class="vmouse-wbtn vmouse-mid" data-tip="Middle Click" aria-label="Middle click">=</button>
+              <button type="button" id="vmouse-scroll-down" class="vmouse-wbtn" data-tip="Scroll Down" aria-label="Scroll down">&#9662;</button>
             </div>
-            <button type="button" id="vmouse-right" class="vmouse-btn vmouse-r" aria-label="Right click">R</button>
+            <button type="button" id="vmouse-right" class="vmouse-btn vmouse-r" data-tip="Right Click (tap or hold)" aria-label="Right click">R</button>
           </div>
-          <div id="vmouse-drag" class="vmouse-body" aria-label="Drag to move cursor">Move</div>
+          <div id="vmouse-drag" class="vmouse-body" data-tip="Drag here to move the mouse cursor" aria-label="Drag to move cursor">
+            <span class="vmouse-grip" aria-hidden="true"></span>
+          </div>
         </div>
       </div>
-      <input
-        id="mobile-kb-input"
-        class="mobile-kb-input"
-        type="text"
-        inputmode="text"
-        autocomplete="off"
-        autocorrect="off"
-        autocapitalize="off"
-        spellcheck="false"
-        aria-label="Mobile remote keyboard input"
-      >
       <div class="row-between">
         <span id="live-status-text" class="frame-meta">Live view active · pauses automatically when tab is hidden</span>
         <span id="live-clock-mini" class="code-chip">00:00:00</span>
       </div>
     </div>
+    <input
+      id="mobile-kb-input"
+      class="mobile-kb-input"
+      type="text"
+      inputmode="text"
+      autocomplete="off"
+      autocorrect="off"
+      autocapitalize="off"
+      spellcheck="false"
+      tabindex="-1"
+      aria-hidden="true"
+    >
   </dialog>
 
   <div id="toast" class="toast-region" popover="manual" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/client.mjs"></script>
+  <script type="module" src="/client.mjs?v=3"></script>
 </body>
 </html>

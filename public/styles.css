@@ -1852,42 +1852,54 @@ dialog[open]::backdrop,
   border-radius: var(--radius-sm);
 }
 
-/* Organized Mobile Control Panel + Customizable Keymap + Virtual Mouse */
+/* Organized Mobile Control Panel + Visual Key Picker + 3D Camera + Virtual Mouse */
 .mc-panel {
   position: absolute;
   inset-block-start: 0.65rem;
   inset-inline-end: 0.65rem;
-  inline-size: min(15.5rem, calc(100% - 1.3rem));
-  padding: 0.7rem;
-  border-radius: var(--radius-md);
-  background: rgb(12 18 28 / 0.92);
-  border: 1px solid rgb(255 255 255 / 0.16);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  inline-size: min(17.5rem, calc(100% - 1.3rem));
+  max-block-size: calc(100% - 1.3rem);
+  overflow-y: auto;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  background: rgb(14 19 29 / 0.94);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: #f8fafc;
   display: grid;
   gap: 0.45rem;
-  z-index: 14;
-  box-shadow: 0 12px 30px rgb(0 0 0 / 0.48);
+  z-index: 16;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.55);
 }
 
 .mc-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.85rem;
-  padding-inline: 0.2rem;
+  font-size: 0.9rem;
+  padding-inline: 0.15rem;
+}
+
+.mc-section-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(148 163 184 / 0.85);
+  margin-block-start: 0.2rem;
+  padding-inline: 0.15rem;
 }
 
 .mc-icon-close {
   border: 0;
   background: rgb(255 255 255 / 0.1);
   color: #f8fafc;
-  inline-size: 1.55rem;
-  block-size: 1.55rem;
+  inline-size: 1.6rem;
+  block-size: 1.6rem;
   border-radius: 50%;
   cursor: pointer;
-  font-size: 1rem;
+  font-size: 1.05rem;
   line-height: 1;
 }
 
@@ -1895,45 +1907,93 @@ dialog[open]::backdrop,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.5rem 0.65rem;
-  border-radius: var(--radius-sm);
-  background: rgb(255 255 255 / 0.07);
+  gap: 0.65rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.7rem;
+  background: rgb(255 255 255 / 0.06);
   border: 1px solid rgb(255 255 255 / 0.08);
   color: #f8fafc;
   font-size: 0.82rem;
-  font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
-.mc-row-btn { inline-size: 100%; text-align: start; }
-.mc-row-btn:hover { background: rgb(255 255 255 / 0.13); }
+.mc-row-text {
+  display: grid;
+  gap: 0.1rem;
+  text-align: start;
+}
+
+.mc-row-text strong {
+  font-size: 0.83rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.mc-row-text small {
+  font-size: 0.7rem;
+  color: rgb(203 213 225 / 0.72);
+  line-height: 1.25;
+}
+
+.mc-chevron {
+  font-size: 1.05rem;
+  color: rgb(203 213 225 / 0.72);
+}
+
+.mc-row-btn { inline-size: 100%; }
+.mc-row:hover {
+  background: rgb(255 255 255 / 0.11);
+  border-color: rgb(16 185 129 / 0.35);
+}
 
 .mc-switch {
-  inline-size: 2.15rem;
-  block-size: 1.2rem;
-  accent-color: #10b981;
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 2.35rem;
+  block-size: 1.3rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.2);
+  position: relative;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: background-color 0.18s ease;
 }
+
+.mc-switch::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 0.15rem;
+  inset-inline-start: 0.15rem;
+  inline-size: 1rem;
+  block-size: 1rem;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s ease;
+}
+
+.mc-switch:checked { background: #10b981; }
+.mc-switch:checked::after { transform: translateX(1.05rem); }
 
 .mc-seg {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.25rem;
-  padding: 0.2rem;
-  border-radius: var(--radius-sm);
-  background: rgb(255 255 255 / 0.07);
+  padding: 0.22rem;
+  border-radius: 0.7rem;
+  background: rgb(255 255 255 / 0.08);
 }
 
 .mc-seg-btn {
   border: 0;
-  padding: 0.42rem 0.5rem;
-  border-radius: calc(var(--radius-sm) - 2px);
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.52rem;
   background: transparent;
-  color: rgb(248 250 252 / 0.72);
-  font-size: 0.8rem;
+  color: rgb(248 250 252 / 0.74);
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .mc-seg-btn.is-active {
@@ -1941,23 +2001,244 @@ dialog[open]::backdrop,
   color: #03150e;
 }
 
+/* Edit Keymap Top Floating Bar (Image 4) */
 .mc-edit-bar {
   position: absolute;
-  inset-block-start: 0.6rem;
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
+  inset-block-start: 0.55rem;
+  inset-inline: 0.55rem;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.35rem 0.5rem;
-  border-radius: var(--radius-pill);
-  background: rgb(10 16 26 / 0.9);
-  border: 1px solid rgb(255 255 255 / 0.2);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  z-index: 15;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.85rem;
+  background: rgb(14 19 29 / 0.92);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 18;
 }
 
+.mc-ebtn {
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.09);
+  color: #f8fafc;
+  padding: 0.36rem 0.68rem;
+  border-radius: 0.55rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mc-ebtn:hover { background: rgb(255 255 255 / 0.16); }
+.mc-ebtn-primary {
+  background: #10b981;
+  border-color: #10b981;
+  color: #03150e;
+}
+.mc-ebtn-primary:hover { background: #34d399; }
+
+/* Full-Stage Overlay Sheets: Single/Combo Key Picker & 3D Camera (Images 5, 6, 7) */
+.mc-sheet {
+  position: absolute;
+  inset: 0;
+  background: rgb(15 18 26 / 0.96);
+  color: #f8fafc;
+  z-index: 20;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  padding: 0.7rem;
+  gap: 0.55rem;
+  overflow: hidden;
+}
+
+.mc-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.mc-circle-btn {
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.mc-sheet-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  text-align: center;
+}
+
+.mc-combo-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.mc-combo-slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.45rem;
+  border-radius: 0.7rem;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.mc-combo-chip {
+  min-inline-size: 3.4rem;
+  padding: 0.38rem 0.7rem;
+  border-radius: 0.5rem;
+  border: 1px dashed rgb(255 255 255 / 0.3);
+  background: rgb(255 255 255 / 0.08);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.mc-combo-chip.is-filled {
+  border-style: solid;
+  border-color: #10b981;
+  background: rgb(16 185 129 / 0.22);
+}
+
+.mc-sheet-tabs {
+  display: flex;
+  gap: 0.4rem;
+  border-block-end: 1px solid rgb(255 255 255 / 0.12);
+  padding-block-end: 0.35rem;
+}
+
+.mc-tab {
+  border: 0;
+  background: transparent;
+  color: rgb(148 163 184);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.32rem 0.65rem;
+  border-radius: 0.45rem;
+  cursor: pointer;
+}
+
+.mc-tab.is-active {
+  background: rgb(16 185 129 / 0.2);
+  color: #34d399;
+}
+
+.mc-picker-grid {
+  overflow-y: auto;
+  display: grid;
+  gap: 0.38rem;
+  align-content: start;
+  padding-block-end: 0.4rem;
+}
+
+.mc-kb-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.mc-kbtn {
+  flex: 1 1 2.1rem;
+  min-block-size: 2.2rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.42rem;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(42 48 62 / 0.92);
+  color: #f8fafc;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mc-kbtn:hover,
+.mc-kbtn:active {
+  background: #10b981;
+  border-color: #10b981;
+  color: #03150e;
+}
+
+.mc-kbtn-wide { flex: 2.2 1 4.8rem; }
+.mc-kbtn-space { flex: 5 1 9rem; }
+
+/* 3D Camera Settings Body (Image 7) */
+.mc-cam-body {
+  overflow-y: auto;
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+}
+
+.mc-cam-card {
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.8rem;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  display: grid;
+  gap: 0.55rem;
+}
+
+.mc-cam-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr));
+  gap: 0.3rem;
+  padding: 0.22rem;
+  border-radius: 0.65rem;
+  background: rgb(255 255 255 / 0.07);
+}
+
+.mc-slider-row {
+  display: grid;
+  gap: 0.28rem;
+  font-size: 0.78rem;
+  color: #e2e8f0;
+}
+
+.mc-slider-row span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.mc-slider-row input[type="range"] {
+  inline-size: 100%;
+  accent-color: #10b981;
+}
+
+/* Hover / Hold Description Pill */
+.mc-tip-pill {
+  position: absolute;
+  inset-block-end: 0.65rem;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  max-inline-size: calc(100% - 1.5rem);
+  padding: 0.38rem 0.78rem;
+  border-radius: 999px;
+  background: rgb(10 15 24 / 0.92);
+  border: 1px solid rgb(16 185 129 / 0.45);
+  color: #ecfdf5;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+  z-index: 25;
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.45);
+}
+
+/* Customizable Key Mapping Overlay (Images 3 & 4) */
 .mobile-touch-overlay {
   position: absolute;
   inset: 0;
@@ -1968,8 +2249,8 @@ dialog[open]::backdrop,
 }
 
 .mobile-touch-overlay.is-editing {
-  background: rgb(0 0 0 / 0.18);
-  outline: 2px dashed rgb(16 185 129 / 0.65);
+  background: rgb(0 0 0 / 0.22);
+  outline: 2px dashed rgb(16 185 129 / 0.7);
   outline-offset: -3px;
 }
 
@@ -1979,17 +2260,19 @@ dialog[open]::backdrop,
   pointer-events: auto;
   touch-action: none;
   border-radius: 50%;
-  border: 1.5px solid rgb(255 255 255 / 0.3);
-  background: rgb(14 22 34 / 0.52);
+  border: 1.5px solid rgb(255 255 255 / 0.34);
+  background: rgb(32 38 48 / 0.56);
   color: #f8fafc;
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 700;
   display: grid;
   place-items: center;
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   cursor: pointer;
   padding: 0;
+  text-align: center;
+  line-height: 1.05;
 }
 
 .km-item.is-active,
@@ -2000,7 +2283,8 @@ dialog[open]::backdrop,
 }
 
 .km-item.km-cam { background: rgb(59 130 246 / 0.52); }
-.km-item.km-jump { background: rgb(16 185 129 / 0.55); }
+.km-item.km-jump { background: rgb(52 60 72 / 0.65); }
+.km-item.km-combo { font-size: 0.66rem; }
 
 .mobile-touch-overlay.is-editing .km-item {
   cursor: grab;
@@ -2029,73 +2313,72 @@ dialog[open]::backdrop,
 .mobile-touch-overlay.is-editing .km-del { display: grid; }
 
 .km-joy {
-  inline-size: 6.5rem;
-  block-size: 6.5rem;
+  inline-size: 6.8rem;
+  block-size: 6.8rem;
 }
 
 .touch-joystick-knob {
-  inline-size: 2.55rem;
-  block-size: 2.55rem;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
   border-radius: 50%;
-  background: rgb(16 185 129 / 0.78);
-  border: 2px solid rgb(255 255 255 / 0.75);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.4);
+  background: rgb(255 255 255 / 0.22);
+  border: 1.5px solid rgb(255 255 255 / 0.6);
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.35);
   pointer-events: none;
   will-change: transform;
 }
 
 .touch-joy-hint {
   position: absolute;
-  font-size: 0.65rem;
-  font-weight: 800;
-  color: rgb(255 255 255 / 0.58);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: rgb(255 255 255 / 0.72);
   pointer-events: none;
 }
-.touch-joy-n { inset-block-start: 0.3rem; }
-.touch-joy-s { inset-block-end: 0.3rem; }
+.touch-joy-n { inset-block-start: 0.35rem; }
+.touch-joy-s { inset-block-end: 0.35rem; }
 .touch-joy-w { inset-inline-start: 0.45rem; }
 .touch-joy-e { inset-inline-end: 0.45rem; }
 
-/* Draggable Virtual Mouse Widget (Reference Image 1) */
+/* Sleek Draggable Virtual Mouse Widget (Image 2 style) */
 .vmouse {
   position: absolute;
-  inset-inline-start: 55%;
-  inset-block-start: 55%;
-  inline-size: 5.4rem;
-  border-radius: 1.35rem 1.35rem 1.7rem 1.7rem;
-  background: rgb(226 234 246 / 0.92);
-  border: 2px solid rgb(15 23 42 / 0.55);
-  box-shadow: 0 10px 26px rgb(0 0 0 / 0.45);
-  color: #0f172a;
-  z-index: 12;
+  inset-inline-start: 56%;
+  inset-block-start: 52%;
+  inline-size: 5.5rem;
+  border-radius: 1.75rem 1.75rem 2.1rem 2.1rem;
+  background: linear-gradient(180deg, rgb(241 245 252 / 0.95), rgb(219 229 245 / 0.94));
+  border: 1.5px solid rgb(71 85 105 / 0.65);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.45), inset 0 1px 0 #fff;
+  color: #1e293b;
+  z-index: 14;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
   overflow: visible;
 }
 
-.vmouse-tip {
+.vmouse-pointer {
   position: absolute;
-  inset-block-start: -0.75rem;
-  inset-inline-start: -0.65rem;
-  font-size: 1.05rem;
-  color: #fff;
-  text-shadow: 0 1px 4px #000;
-  transform: rotate(-135deg);
+  inset-block-start: -0.95rem;
+  inset-inline-start: -0.85rem;
+  inline-size: 1.45rem;
+  block-size: 1.45rem;
   pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.55));
 }
 
 .vmouse-close {
   position: absolute;
-  inset-block-start: -0.55rem;
+  inset-block-start: -0.45rem;
   inset-inline-end: -0.55rem;
-  inline-size: 1.35rem;
-  block-size: 1.35rem;
+  inline-size: 1.45rem;
+  block-size: 1.45rem;
   border-radius: 50%;
-  border: 1.5px solid #fff;
-  background: #1e293b;
+  border: 1.5px solid rgb(255 255 255 / 0.85);
+  background: rgb(30 41 59 / 0.92);
   color: #fff;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   line-height: 1;
   cursor: pointer;
   display: grid;
@@ -2104,78 +2387,93 @@ dialog[open]::backdrop,
 
 .vmouse-top {
   display: grid;
-  grid-template-columns: 1fr 1.25rem 1fr;
-  block-size: 2.75rem;
-  border-block-end: 1.5px solid rgb(15 23 42 / 0.22);
+  grid-template-columns: 1fr 1.45rem 1fr;
+  block-size: 3.15rem;
+  border-block-end: 1.5px solid rgb(100 116 139 / 0.35);
 }
 
 .vmouse-btn {
   border: 0;
   background: transparent;
-  color: #0f172a;
+  color: #334155;
   font-size: 0.78rem;
   font-weight: 800;
   cursor: pointer;
   touch-action: none;
 }
 
-.vmouse-l { border-start-start-radius: 1.2rem; }
-.vmouse-r { border-start-end-radius: 1.2rem; }
+.vmouse-l { border-start-start-radius: 1.65rem; }
+.vmouse-r { border-start-end-radius: 1.65rem; }
 .vmouse-btn:active,
-.vmouse-btn.is-active { background: rgb(16 185 129 / 0.45); }
+.vmouse-btn.is-active { background: rgb(16 185 129 / 0.35); color: #064e3b; }
 
 .vmouse-wheel {
   display: grid;
-  grid-template-rows: 1fr 1fr;
-  border-inline: 1px solid rgb(15 23 42 / 0.22);
-  background: rgb(255 255 255 / 0.6);
+  grid-template-rows: 1fr 1fr 1fr;
+  margin-block: 0.25rem;
+  border-radius: 999px;
+  border: 1px solid rgb(100 116 139 / 0.45);
+  background: rgb(255 255 255 / 0.85);
+  overflow: hidden;
 }
 
 .vmouse-wbtn {
   border: 0;
   background: transparent;
-  color: #0f172a;
-  font-size: 0.62rem;
+  color: #334155;
+  font-size: 0.58rem;
+  font-weight: 800;
   padding: 0;
   cursor: pointer;
   touch-action: none;
 }
+.vmouse-mid { border-block: 1px solid rgb(100 116 139 / 0.28); }
+.vmouse-wbtn:active { background: rgb(16 185 129 / 0.35); }
 
 .vmouse-body {
-  block-size: 2.6rem;
+  block-size: 2.95rem;
   display: grid;
   place-items: center;
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: rgb(15 23 42 / 0.58);
   cursor: grab;
   touch-action: none;
 }
 
+.vmouse-grip {
+  inline-size: 1.8rem;
+  block-size: 0.24rem;
+  border-radius: 999px;
+  background: rgb(100 116 139 / 0.35);
+  box-shadow: 0 0.38rem 0 rgb(100 116 139 / 0.25);
+}
+
+/* Completely invisible off-screen input for native mobile keyboard (ZERO layout space!) */
 .mobile-kb-input {
   position: fixed;
-  inset-block-end: 0;
-  inset-inline-start: 0;
+  inset-block-start: -9999px;
+  inset-inline-start: -9999px;
   inline-size: 1px;
   block-size: 1px;
   opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: transparent;
   pointer-events: none;
   font-size: 16px;
 }
 
 @media (max-width: 640px) {
   #live-dialog .dialog-header {
-    padding: 0.55rem 0.75rem;
-    gap: 0.4rem;
+    padding: 0.5rem 0.7rem;
+    gap: 0.35rem;
   }
   #live-dialog .dialog-header .control-group > span {
     display: none;
   }
   #live-dialog .dialog-body {
-    padding: 0.55rem;
-    gap: 0.5rem;
+    padding: 0.5rem;
+    gap: 0.45rem;
   }
 }
 

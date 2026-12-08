@@ -1062,7 +1062,7 @@ export function createPilotServer(options = {}) {
     res.writeHead(200, {
       ...securityHeadersFor(req),
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': isMedia ? 'public, max-age=86400' : 'no-cache',
+      'Cache-Control': isMedia ? 'public, max-age=86400' : 'no-store, must-revalidate',
     });
     fs.createReadStream(fullPath).pipe(res);
   }
