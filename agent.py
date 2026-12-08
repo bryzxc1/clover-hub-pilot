@@ -386,7 +386,7 @@ class WgcSession:
                 cap = WindowsCapture(
                     cursor_capture=True,
                     draw_border=border,
-                    minimum_update_interval=8,
+                    minimum_update_interval=1,
                     window_hwnd=self.hwnd,
                 )
 
@@ -627,6 +627,8 @@ class PilotAgent:
         self._uipi_warned = False
         self._ws_connected = False
         self._latest_move_seq = 0
+        self._rect_cache: dict[int, tuple[float, tuple[int, int, int, int]]] = {}
+        self._metrics_cache: tuple[float, tuple[int, int, int, int]] = (0.0, (0, 0, 1920, 1080))
         self.wgc_pool = WgcPool()
 
     def get_session(self) -> requests.Session:
@@ -884,32 +886,41 @@ class PilotAgent:
             user32.SetForegroundWindow(hwnd)
         time.sleep(0.002)
 
-    @staticmethod
-    def _get_visible_rect(hwnd: int) -> tuple[int, int, int, int]:
+    def _get_visible_rect(self, hwnd: int) -> tuple[int, int, int, int]:
+        now = time.monotonic()
+        cached = self._rect_cache.get(hwnd)
+        if cached and (now - cached[0]) < 0.25:
+            return cached[1]
         try:
             rect = wintypes.RECT()
             res = ctypes.windll.dwmapi.DwmGetWindowAttribute(
                 hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)
             )
             if res == 0 and rect.right > rect.left and rect.bottom > rect.top:
-                return rect.left, rect.top, rect.right, rect.bottom
+                out = (rect.left, rect.top, rect.right, rect.bottom)
+                self._rect_cache[hwnd] = (now, out)
+                return out
         except Exception:
             pass
-        return win32gui.GetWindowRect(hwnd)
+        out = win32gui.GetWindowRect(hwnd)
+        self._rect_cache[hwnd] = (now, out)
+        return out
 
-    @staticmethod
-    def _to_abs_virtual(px: int, py: int) -> tuple[int, int]:
-        vx = _USER32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
-        vy = _USER32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
-        vw = max(1, _USER32.GetSystemMetrics(78))  # SM_CXVIRTUALSCREEN
-        vh = max(1, _USER32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
+    def _to_abs_virtual(self, px: int, py: int) -> tuple[int, int]:
+        now = time.monotonic()
+        if (now - self._metrics_cache[0]) >= 2.0:
+            vx = _USER32.GetSystemMetrics(76)
+            vy = _USER32.GetSystemMetrics(77)
+            vw = max(1, _USER32.GetSystemMetrics(78))
+            vh = max(1, _USER32.GetSystemMetrics(79))
+            self._metrics_cache = (now, (vx, vy, vw, vh))
+        vx, vy, vw, vh = self._metrics_cache[1]
         abs_x = int(((px - vx) * 65535) / max(1, vw - 1))
         abs_y = int(((py - vy) * 65535) / max(1, vh - 1))
         return abs_x, abs_y
 
-    @staticmethod
-    def _move_cursor_abs(px: int, py: int) -> tuple[int, int]:
-        abs_x, abs_y = PilotAgent._to_abs_virtual(int(px), int(py))
+    def _move_cursor_abs(self, px: int, py: int) -> tuple[int, int]:
+        abs_x, abs_y = self._to_abs_virtual(int(px), int(py))
         _USER32.SetCursorPos(int(px), int(py))
         # MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK fires real WM_MOUSEMOVE + RawInput for Roblox GUI buttons
         PilotAgent._send_mouse_input(0x0001 | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
@@ -1034,8 +1045,8 @@ class PilotAgent:
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     # Never move/wiggle cursor on button release so Roblox GuiButton clicks are never cancelled as drags
                     elapsed = time.monotonic() - self._mouse_down_at
-                    if 0 <= elapsed < 0.042:
-                        time.sleep(0.042 - elapsed)
+                    if 0 <= elapsed < 0.032:
+                        time.sleep(0.032 - elapsed)
                     self._send_mouse_input(up_flag)
                 elif ctype in ("click", "down", "move", "wheel"):
                     left, top, right, bottom = self._get_visible_rect(hwnd)
@@ -1050,12 +1061,12 @@ class PilotAgent:
                     down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        time.sleep(0.008)
+                        time.sleep(0.004)
                         self._send_mouse_input(down_flag | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
-                        time.sleep(0.040)
+                        time.sleep(0.032)
                         self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        time.sleep(0.008)
+                        time.sleep(0.003)
                         sent = self._send_mouse_input(down_flag | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
                         self._mouse_down_at = time.monotonic()
                         if sent == 0 and not self._uipi_warned:
@@ -1070,7 +1081,7 @@ class PilotAgent:
                         action = cmd.get("action", "press")
                         if action == "press":
                             self._send_key_input(vk, is_up=False)
-                            time.sleep(0.014)
+                            time.sleep(0.012)
                             self._send_key_input(vk, is_up=True)
                         elif action == "down":
                             sent = self._send_key_input(vk, is_up=False)
@@ -1080,8 +1091,8 @@ class PilotAgent:
                                 print(f"[Agent] WARNING: SendInput key blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
                         elif action == "up":
                             elapsed = time.monotonic() - self._key_down_at.get(vk, 0.0)
-                            if 0 <= elapsed < 0.020:
-                                time.sleep(0.020 - elapsed)
+                            if 0 <= elapsed < 0.016:
+                                time.sleep(0.016 - elapsed)
                             self._send_key_input(vk, is_up=True)
             except Exception as exc:
                 print(f"[Agent] Input error: {exc}", flush=True)

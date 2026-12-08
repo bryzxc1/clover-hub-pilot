@@ -1331,9 +1331,9 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   if (!state.controlActive) return;
   const now = performance.now();
   if (!controlState.heldButton) {
-    // Smooth 25Hz live cursor tracking over WebSocket (yields while flushing HTTP fallback)
+    // 60Hz real-time cursor tracking over WebSocket (agent auto-drops stale moves -> 0 queue lag)
     const wsOpen = controlState.ws && controlState.ws.readyState === WebSocket.OPEN;
-    if ((!wsOpen && controlState.flushing) || now - controlState.lastHoverSentAt < 40) return;
+    if ((!wsOpen && controlState.flushing) || now - controlState.lastHoverSentAt < (wsOpen ? 16 : 45)) return;
     controlState.lastHoverSentAt = now;
     const coords = getNormalizedImageCoords(e, liveFrameImg);
     if (coords) {
@@ -1349,7 +1349,7 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   controlState.accDx += dx;
   controlState.accDy += dy;
 
-  if (now - controlState.lastMoveSentAt < 12) return;
+  if (now - controlState.lastMoveSentAt < 8) return;
   controlState.lastMoveSentAt = now;
 
   if (controlState.heldButton === 'right') {
