@@ -562,9 +562,15 @@ a {
 }
 
 .fps-live-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 5.25rem;
+  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--accent);
   padding: 0.18rem 0.5rem;
   border-radius: var(--radius-pill);
@@ -970,6 +976,9 @@ a {
 }
 
 .timer-clock-compact {
+  display: inline-block;
+  min-inline-size: 5.15rem;
+  text-align: center;
   font-family: var(--font-mono);
   font-size: 1.05rem;
   font-weight: 800;

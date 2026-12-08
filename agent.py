@@ -619,7 +619,7 @@ class PilotAgent:
         self.last_sse_at = 0.0
         self.wake_event = threading.Event()
         self.stop_event = threading.Event()
-        self.pool = ThreadPoolExecutor(max_workers=12)
+        self.pool = ThreadPoolExecutor(max_workers=16)
         self.input_pool = ThreadPoolExecutor(max_workers=1)
         self._seen_cmd_ids: list[str] = []
         self._mouse_down_at = 0.0
@@ -635,7 +635,7 @@ class PilotAgent:
         sess = getattr(self.thread_local, "session", None)
         if sess is None:
             sess = requests.Session()
-            adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20)
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=28)
             sess.mount("http://", adapter)
             sess.mount("https://", adapter)
             sess.headers.update(self.headers)
@@ -1147,10 +1147,10 @@ class PilotAgent:
                         continue
                     if not self.demo:
                         active_hwnds.add(int(inst["hwnd"]))
-                    max_inflight = 6 if tier == 2 else 1
+                    max_inflight = 10 if tier == 2 else 4
                     if self.in_flight_count.get(inst_id, 0) >= max_inflight:
                         continue
-                    interval_s = max(0.008, float(rule.get("intervalMs", 200)) / 1000.0)
+                    interval_s = max(0.006, float(rule.get("intervalMs", 200)) / 1000.0)
                     last_t = self.last_capture_at.get(inst_id, 0.0)
                     due_in = (last_t + interval_s) - now
                     if due_in <= 0:

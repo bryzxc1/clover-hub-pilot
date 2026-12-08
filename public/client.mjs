@@ -176,7 +176,7 @@ const state = {
   activeTab: 'overview',
   modalInstanceId: null,
   controlActive: false,
-  fps: Number(localStorage.getItem('clover_pilot_fps') || '15'),
+  fps: Number(localStorage.getItem('clover_pilot_fps') || '60'),
   quality: localStorage.getItem('clover_pilot_quality') || 'sharp',
   cardWidths: loadCardWidths(),
   customOrder: [],
@@ -502,8 +502,8 @@ function useDirectMjpeg() {
 }
 
 function useDirectMjpegForGrid() {
-  // Keep Overview grid using finite frame fetches so Chrome's 6 HTTP/1.1 connections stay free for buttons
-  return false;
+  // Use zero-overhead MJPEG on Overview for <=3 accounts (HTTP/2+ Cloudflare supports 100+ concurrent streams)
+  return (state.group?.instances?.length || 0) <= 3;
 }
 
 function stopImgStream(imgEl) {

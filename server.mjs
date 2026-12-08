@@ -551,15 +551,15 @@ export function createPilotServer(options = {}) {
           });
         }
       } else {
-        const gridFps = Math.min(60, Math.max(1, reqFps));
+        const gridFps = Math.min(120, Math.max(1, reqFps));
         if (gridFps > info.overviewFps) info.overviewFps = gridFps;
       }
     }
 
     const qualityProfile = (preset, isLive) => {
-      if (preset === 'ultra') return { maxWidth: 1920, quality: 76 };
-      if (preset === 'sharp') return { maxWidth: 1280, quality: 74 };
-      return { maxWidth: isLive ? 1024 : 860, quality: isLive ? 70 : 68 };
+      if (preset === 'ultra') return { maxWidth: isLive ? 1920 : 1280, quality: isLive ? 80 : 76 };
+      if (preset === 'sharp') return { maxWidth: isLive ? 1280 : 1024, quality: isLive ? 78 : 74 };
+      return { maxWidth: isLive ? 1024 : 900, quality: isLive ? 74 : 70 };
     };
 
     const groupsById = new Map(listAllGroups().map((g) => [g.id, g]));
@@ -596,7 +596,7 @@ export function createPilotServer(options = {}) {
             rule = {
               tier: 1,
               fps,
-              intervalMs: Math.max(16, Math.round(1000 / fps)),
+              intervalMs: Math.max(8, Math.round(1000 / fps)),
               maxWidth: prof.maxWidth,
               quality: prof.quality,
               reason: 'overview',
