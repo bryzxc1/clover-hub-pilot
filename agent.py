@@ -64,6 +64,38 @@ except ImportError:
 
 PW_RENDERFULLCONTENT = 0x00000002
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+if os.name == "nt":
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG),
+            ("dy", wintypes.LONG),
+            ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+    _USER32 = ctypes.WinDLL("user32", use_last_error=True)
+    _USER32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
+    _USER32.SendInput.restype = wintypes.UINT
+else:
+    _USER32 = None
 IGNORED_PROCESSES = {
     "textinputhost.exe",
     "applicationframehost.exe",
@@ -594,6 +626,7 @@ class PilotAgent:
         self._key_down_at: dict[int, float] = {}
         self._uipi_warned = False
         self._ws_connected = False
+        self._latest_move_seq = 0
         self.wgc_pool = WgcPool()
 
     def get_session(self) -> requests.Session:
@@ -752,6 +785,9 @@ class PilotAgent:
                     elif opcode == 0x1:
                         cmd = json.loads(payload.decode("utf-8"))
                         if cmd.get("machineId") == self.machine_id:
+                            if cmd.get("type") == "move":
+                                self._latest_move_seq += 1
+                                cmd["_move_seq"] = self._latest_move_seq
                             self.input_pool.submit(self.execute_remote_input, cmd)
             except Exception:
                 pass
@@ -862,32 +898,29 @@ class PilotAgent:
         return win32gui.GetWindowRect(hwnd)
 
     @staticmethod
-    def _move_cursor_abs(px: int, py: int):
-        ctypes.windll.user32.SetCursorPos(int(px), int(py))
-        PilotAgent._send_mouse_input(0x0001, dx=0, dy=0)
+    def _to_abs_virtual(px: int, py: int) -> tuple[int, int]:
+        vx = _USER32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+        vy = _USER32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
+        vw = max(1, _USER32.GetSystemMetrics(78))  # SM_CXVIRTUALSCREEN
+        vh = max(1, _USER32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
+        abs_x = int(((px - vx) * 65535) / max(1, vw - 1))
+        abs_y = int(((py - vy) * 65535) / max(1, vh - 1))
+        return abs_x, abs_y
+
+    @staticmethod
+    def _move_cursor_abs(px: int, py: int) -> tuple[int, int]:
+        abs_x, abs_y = PilotAgent._to_abs_virtual(int(px), int(py))
+        _USER32.SetCursorPos(int(px), int(py))
+        # MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK fires real WM_MOUSEMOVE + RawInput for Roblox GUI buttons
+        PilotAgent._send_mouse_input(0x0001 | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
+        return abs_x, abs_y
 
     @staticmethod
     def _send_mouse_input(flags: int, dx: int = 0, dy: int = 0, mouse_data: int = 0) -> int:
-        class MOUSEINPUT(ctypes.Structure):
-            _fields_ = [
-                ("dx", wintypes.LONG),
-                ("dy", wintypes.LONG),
-                ("mouseData", wintypes.DWORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t),
-            ]
-
-        class _INPUT_UNION(ctypes.Union):
-            _fields_ = [("mi", MOUSEINPUT)]
-
-        class INPUT(ctypes.Structure):
-            _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
-
-        inp = INPUT(
+        inp = _INPUT(
             type=0,
             union=_INPUT_UNION(
-                mi=MOUSEINPUT(
+                mi=_MOUSEINPUT(
                     dx=int(dx),
                     dy=int(dy),
                     mouseData=ctypes.c_uint32(int(mouse_data)).value,
@@ -897,51 +930,20 @@ class PilotAgent:
                 )
             ),
         )
-        u32 = ctypes.WinDLL("user32", use_last_error=True)
-        u32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
-        u32.SendInput.restype = wintypes.UINT
-        return int(u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
+        return int(_USER32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
 
     @staticmethod
     def _send_key_input(vk: int, is_up: bool = False) -> int:
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", wintypes.WORD),
-                ("wScan", wintypes.WORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t),
-            ]
-
-        class MOUSEINPUT_PAD(ctypes.Structure):
-            _fields_ = [
-                ("dx", wintypes.LONG),
-                ("dy", wintypes.LONG),
-                ("mouseData", wintypes.DWORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t),
-            ]
-
-        class _INPUT_UNION(ctypes.Union):
-            _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT_PAD)]
-
-        class INPUT(ctypes.Structure):
-            _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
-
-        u32 = ctypes.WinDLL("user32", use_last_error=True)
-        u32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
-        u32.SendInput.restype = wintypes.UINT
-        scan = u32.MapVirtualKeyW(int(vk), 0)
+        scan = _USER32.MapVirtualKeyW(int(vk), 0)
         flags = 0
         if vk in (0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24, 0x2D, 0x2E, 0xA3, 0xA5):
             flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
         if is_up:
             flags |= 0x0002  # KEYEVENTF_KEYUP
-        inp = INPUT(
+        inp = _INPUT(
             type=1,
             union=_INPUT_UNION(
-                ki=KEYBDINPUT(
+                ki=_KEYBDINPUT(
                     wVk=int(vk),
                     wScan=int(scan),
                     dwFlags=flags,
@@ -950,7 +952,7 @@ class PilotAgent:
                 )
             ),
         )
-        return int(u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)))
+        return int(_USER32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
 
     @staticmethod
     def _resolve_vk(raw_key: str, raw_code: str) -> int | None:
@@ -996,6 +998,11 @@ class PilotAgent:
     def execute_remote_input(self, cmd: dict):
         if self.demo or not HAS_WIN32:
             return
+        # Skip stale queued hover moves so cursor never lags behind clicks/keys
+        if cmd.get("type") == "move":
+            mseq = cmd.get("_move_seq")
+            if mseq is not None and mseq < self._latest_move_seq:
+                return
         cmd_id = str(cmd.get("id") or "")
         if cmd_id:
             if cmd_id in self._seen_cmd_ids:
@@ -1038,18 +1045,18 @@ class PilotAgent:
                     ny = max(0.0, min(1.0, float(cmd.get("y", 0.5))))
                     px = int(left + nx * w)
                     py = int(top + ny * h)
-                    self._move_cursor_abs(px, py)
+                    abs_x, abs_y = self._move_cursor_abs(px, py)
                     btn = cmd.get("button", "left")
                     down_flag = 0x0008 if btn == "right" else (0x0020 if btn == "middle" else 0x0002)
                     up_flag = 0x0010 if btn == "right" else (0x0040 if btn == "middle" else 0x0004)
                     if ctype == "click":
-                        time.sleep(0.010)
-                        self._send_mouse_input(down_flag)
-                        time.sleep(0.045)
+                        time.sleep(0.008)
+                        self._send_mouse_input(down_flag | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
+                        time.sleep(0.040)
                         self._send_mouse_input(up_flag)
                     elif ctype == "down":
-                        time.sleep(0.010)
-                        sent = self._send_mouse_input(down_flag)
+                        time.sleep(0.008)
+                        sent = self._send_mouse_input(down_flag | 0x8000 | 0x4000, dx=abs_x, dy=abs_y)
                         self._mouse_down_at = time.monotonic()
                         if sent == 0 and not self._uipi_warned:
                             self._uipi_warned = True
@@ -1061,18 +1068,20 @@ class PilotAgent:
                     vk = self._resolve_vk(str(cmd.get("key", "")), str(cmd.get("code", "")))
                     if vk:
                         action = cmd.get("action", "press")
-                        if action in ("down", "press"):
+                        if action == "press":
+                            self._send_key_input(vk, is_up=False)
+                            time.sleep(0.014)
+                            self._send_key_input(vk, is_up=True)
+                        elif action == "down":
                             sent = self._send_key_input(vk, is_up=False)
                             self._key_down_at[vk] = time.monotonic()
                             if sent == 0 and not self._uipi_warned:
                                 self._uipi_warned = True
                                 print(f"[Agent] WARNING: SendInput key blocked (err={ctypes.get_last_error()}). If Roblox is Run as Admin, run agent as Admin too!", flush=True)
-                        if action == "press":
-                            time.sleep(0.025)
-                        if action in ("up", "press"):
+                        elif action == "up":
                             elapsed = time.monotonic() - self._key_down_at.get(vk, 0.0)
-                            if 0 <= elapsed < 0.025:
-                                time.sleep(0.025 - elapsed)
+                            if 0 <= elapsed < 0.020:
+                                time.sleep(0.020 - elapsed)
                             self._send_key_input(vk, is_up=True)
             except Exception as exc:
                 print(f"[Agent] Input error: {exc}", flush=True)

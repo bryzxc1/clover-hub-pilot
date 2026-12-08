@@ -1331,9 +1331,9 @@ liveFrameImg?.addEventListener('pointermove', (e) => {
   if (!state.controlActive) return;
   const now = performance.now();
   if (!controlState.heldButton) {
-    // With WebSocket open, send smooth 35Hz live cursor tracking; over HTTP fallback, yield while flushing
+    // Smooth 25Hz live cursor tracking over WebSocket (yields while flushing HTTP fallback)
     const wsOpen = controlState.ws && controlState.ws.readyState === WebSocket.OPEN;
-    if ((!wsOpen && controlState.flushing) || now - controlState.lastHoverSentAt < (wsOpen ? 28 : 45)) return;
+    if ((!wsOpen && controlState.flushing) || now - controlState.lastHoverSentAt < 40) return;
     controlState.lastHoverSentAt = now;
     const coords = getNormalizedImageCoords(e, liveFrameImg);
     if (coords) {
@@ -1430,7 +1430,13 @@ document.addEventListener(
     }
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat) return;
+    const repeatableKeys = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+    if (e.repeat) {
+      if (repeatableKeys.has(e.key)) {
+        sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'press' });
+      }
+      return;
+    }
     const keyCode = e.code || e.key;
     controlState.heldKeys.set(keyCode, e.key);
     sendRemoteInput({ type: 'key', key: e.key, code: e.code || '', action: 'down' });
